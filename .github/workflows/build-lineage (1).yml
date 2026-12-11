@@ -1,0 +1,338 @@
+name: Build LineageOS 20.0 (Infinix X6528) - PixelDrain only
+
+on:
+  workflow_dispatch:
+    inputs:
+      device_zip_url:
+        description: "PixelDrain URL/ID or direct ZIP URL for device_infinix_X6528.zip"
+        required: true
+        default: "https://pixeldrain.com/u/a4hxSscN"
+        type: string
+      vendor_zip_url:
+        description: "PixelDrain URL/ID or direct ZIP URL for vendor_infinix_X6528.zip"
+        required: true
+        default: "https://pixeldrain.com/u/nwbEY7Cq"
+        type: string
+      device_mk_url:
+        description: "(Optional) PixelDrain URL/ID of a corrected device.mk that overrides the one inside the device ZIP"
+        required: false
+        default: ""
+        type: string
+      boardconfig_mk_url:
+        description: "(Optional) PixelDrain URL/ID of a corrected BoardConfig.mk that overrides the one inside the device ZIP"
+        required: false
+        default: ""
+        type: string
+      lunch_target:
+        description: "Lunch target"
+        required: true
+        default: "lineage_X6528-userdebug"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: namespace-profile-test
+    timeout-minutes: 720
+    steps:
+      - name: Checkout (this repo)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          echo "Before:"
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          echo "After:"
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf \
+            imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 \
+            libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync \
+            schedtool squashfs-tools xsltproc zip zlib1g-dev python3 python-is-python3 unzip openjdk-11-jdk
+          git lfs install
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global color.ui false
+
+      - name: Install repo tool
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -s https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Init LineageOS 20.0 manifest
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/los"
+          cd "$HOME/los"
+          repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 --git-lfs --depth=1
+          repo sync -c -j4 --force-sync --no-clone-bundle --no-tags
+
+      - name: Fetch device tree (ZIP URL / PixelDrain)
+        env:
+          ZIP_INPUT: ${{ inputs.device_zip_url }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/los/device/infinix"
+          if echo "${ZIP_INPUT}" | grep -Eq '^https?://'; then
+            if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\.com'; then
+              get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
+              ID="$(get_pd_id "${ZIP_INPUT}")"
+              URL="https://pixeldrain.com/api/file/${ID}?download"
+            else
+              URL="${ZIP_INPUT}"
+            fi
+          else
+            URL="https://pixeldrain.com/api/file/${ZIP_INPUT}?download"
+          fi
+          echo "Downloading device ZIP from: ${URL}"
+          if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
+            curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/device.zip "${URL}"
+          else
+            curl -L --fail --retry 3 -o /tmp/device.zip "${URL}"
+          fi
+          rm -rf /tmp/dx && mkdir -p /tmp/dx
+          unzip -q /tmp/device.zip -d /tmp/dx
+          SRC="$(find /tmp/dx -maxdepth 4 -type f -name lineage_X6528.mk | head -n 1 || true)"
+          if [ -z "$SRC" ]; then
+            SRC_DIR="$(find /tmp/dx -maxdepth 4 -type d -name X6528 | head -n 1 || true)"
+          else
+            SRC_DIR="$(dirname "$SRC")"
+          fi
+          if [ -z "${SRC_DIR}" ] || [ ! -d "${SRC_DIR}" ]; then
+            echo "X6528 device tree not found inside ZIP"
+            find /tmp/dx -maxdepth 4 -type d | head -n 50
+            exit 1
+          fi
+          rm -rf "$HOME/los/device/infinix/X6528"
+          cp -a "$SRC_DIR" "$HOME/los/device/infinix/X6528"
+          test -f "$HOME/los/device/infinix/X6528/lineage_X6528.mk"
+
+      - name: Fetch vendor blobs (ZIP URL / PixelDrain)
+        env:
+          ZIP_INPUT: ${{ inputs.vendor_zip_url }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/los/vendor/infinix"
+          if echo "${ZIP_INPUT}" | grep -Eq '^https?://'; then
+            if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\.com'; then
+              get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
+              ID="$(get_pd_id "${ZIP_INPUT}")"
+              URL="https://pixeldrain.com/api/file/${ID}?download"
+            else
+              URL="${ZIP_INPUT}"
+            fi
+          else
+            URL="https://pixeldrain.com/api/file/${ZIP_INPUT}?download"
+          fi
+          echo "Downloading vendor ZIP from: ${URL}"
+          if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
+            curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/vendor.zip "${URL}"
+          else
+            curl -L --fail --retry 3 -o /tmp/vendor.zip "${URL}"
+          fi
+          rm -rf /tmp/vx && mkdir -p /tmp/vx
+          unzip -q /tmp/vendor.zip -d /tmp/vx
+          SRC_DIR="$(find /tmp/vx -maxdepth 4 -type d -path '*/vendor/infinix/X6528' | head -n 1 || true)"
+          if [ -z "${SRC_DIR}" ]; then
+            SRC_DIR="$(find /tmp/vx -maxdepth 4 -type d -name X6528 | head -n 1 || true)"
+          fi
+          if [ -z "${SRC_DIR}" ] || [ ! -d "${SRC_DIR}" ]; then
+            echo "X6528 vendor blobs not found inside ZIP"
+            find /tmp/vx -maxdepth 4 -type d | head -n 50
+            exit 1
+          fi
+          rm -rf "$HOME/los/vendor/infinix/X6528"
+          cp -a "$SRC_DIR" "$HOME/los/vendor/infinix/X6528"
+          test -d "$HOME/los/vendor/infinix/X6528/proprietary"
+
+      - name: Apply override files (device.mk / BoardConfig.mk from PixelDrain)
+        env:
+          DEVICE_MK_INPUT: ${{ inputs.device_mk_url }}
+          BOARDCONFIG_MK_INPUT: ${{ inputs.boardconfig_mk_url }}
+        run: |
+          set -euo pipefail
+          DEV="$HOME/los/device/infinix/X6528"
+          test -d "$DEV"
+
+          resolve_url() {
+            local input="$1"
+            if echo "$input" | grep -Eq '^https?://'; then
+              if echo "$input" | grep -Eq 'pixeldrain\.com'; then
+                local id
+                id="$(echo "$input" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##')"
+                echo "https://pixeldrain.com/api/file/${id}?download"
+              else
+                echo "$input"
+              fi
+            else
+              echo "https://pixeldrain.com/api/file/${input}?download"
+            fi
+          }
+
+          fetch_override() {
+            local input="$1" dest="$2" marker="$3"
+            if [ -z "${input}" ]; then
+              echo "No override for $(basename "$dest"): keeping the version from the device ZIP"
+              return 0
+            fi
+            local url
+            url="$(resolve_url "$input")"
+            echo "Downloading $(basename "$dest") from: ${url}"
+            curl -L --fail --retry 3 -o /tmp/override.tmp "${url}"
+            # Reject HTML error pages and files that do not look like the expected makefile
+            if head -c 300 /tmp/override.tmp | grep -qiE '<html|<!doctype'; then
+              echo "##[error]Downloaded content for $(basename "$dest") is an HTML page, not a makefile"
+              exit 1
+            fi
+            if ! grep -q "$marker" /tmp/override.tmp; then
+              echo "##[error]$(basename "$dest") does not contain expected marker '$marker'"
+              exit 1
+            fi
+            [ -f "$dest" ] && cp "$dest" "${dest}.orig" || true
+            cp /tmp/override.tmp "$dest"
+            echo "Replaced $dest"
+          }
+
+          fetch_override "${DEVICE_MK_INPUT}" "$DEV/device.mk" "LOCAL_PATH"
+          fetch_override "${BOARDCONFIG_MK_INPUT}" "$DEV/BoardConfig.mk" "DEVICE_PATH"
+
+      - name: Sanity check trees
+        run: |
+          set -eo pipefail
+          mkdir -p "$HOME/artifacts"
+          cd "$HOME/los"
+          {
+            echo "== device tree =="
+            ls -la device/infinix/X6528
+            echo "== vendor tree =="
+            ls -la vendor/infinix/X6528
+            echo "== vendor makefiles =="
+            ls vendor/infinix/X6528/*.mk || echo "NO vendor .mk files found"
+            echo "== required device files =="
+            for f in prebuilt/kernel prebuilt/dtb.img prebuilt/dtbo.img \
+                     rootdir/etc/fstab.X6528 vintf/manifest.xml \
+                     system.prop vendor.prop product.prop; do
+              if [ -e "device/infinix/X6528/$f" ]; then echo "OK      $f"; else echo "MISSING $f"; fi
+            done
+          } 2>&1 | tee "$HOME/artifacts/sanity.txt"
+
+      - name: Diagnose lunch variables
+        env:
+          LUNCH_TARGET: ${{ inputs.lunch_target }}
+        run: |
+          set -eo pipefail
+          mkdir -p "$HOME/artifacts"
+          cd "$HOME/los"
+          export OUT_DIR="$HOME/los-out-diag"
+          source build/envsetup.sh
+          lunch "${LUNCH_TARGET}"
+          {
+            for v in TARGET_DEVICE PRODUCT_DEVICE PRODUCT_NAME TARGET_SKIP_OTA_PACKAGE \
+                     TARGET_NO_RECOVERY TARGET_NO_KERNEL PRODUCT_USE_DYNAMIC_PARTITIONS \
+                     PRODUCT_VIRTUAL_AB_OTA BOARD_BUILD_SUPER_IMAGE_BY_DEFAULT \
+                     PRODUCT_SOONG_NAMESPACES AB_OTA_UPDATER; do
+              echo "$v = $(get_build_var $v)"
+            done
+            grep -rn "SKIP_OTA\|NO_RECOVERY\|BUILD_OTA" device/infinix/X6528 vendor/infinix/X6528 || true
+          } 2>&1 | tee "$HOME/artifacts/diagnose.txt"
+
+      - name: Build
+        env:
+          LUNCH_TARGET: ${{ inputs.lunch_target }}
+        run: |
+          set -eo pipefail
+          cd "$HOME/los"
+          # IMPORTANT: do NOT use the default out/ directory (it can be stale on cached runners).
+          # Build in a fresh directory outside the source tree.
+          export OUT_DIR="$HOME/los-out"
+          rm -rf "$OUT_DIR" "$HOME/los-out-diag"
+          mkdir -p "$OUT_DIR"
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
+          ccache -M 10G || true
+          source build/envsetup.sh
+          lunch "${LUNCH_TARGET}"
+          # Fail fast only on a variable that get_build_var can really see.
+          if [ "$(get_build_var TARGET_SKIP_OTA_PACKAGE)" = "true" ]; then
+            echo "##[error]TARGET_SKIP_OTA_PACKAGE=true: the device config disables the OTA package"
+            exit 1
+          fi
+          # Don't fall back to a second build command: it hides the real failure.
+          mka bacon -j"$(nproc --all)" 2>&1 | tee "$HOME/build.log"
+
+      - name: Post-failure ninja/kati diagnostics
+        if: failure()
+        run: |
+          set +e
+          mkdir -p "$HOME/artifacts"
+          cd "$HOME/los"
+          OUTD="$HOME/los-out"
+          NINJA=prebuilts/build-tools/linux-x86/bin/ninja
+          NF="$(ls "$OUTD"/combined-*.ninja 2>/dev/null | head -n 1)"
+          {
+            echo "ninja file: ${NF}"
+            ls -la "$OUTD" | head -n 60
+            echo "== total ninja targets =="
+            "$NINJA" -f "$NF" -t targets all 2>/dev/null | wc -l
+            echo "== query bacon =="
+            "$NINJA" -f "$NF" -t query bacon 2>&1 | head -n 40
+            echo "== otapackage / systemimage targets present? =="
+            "$NINJA" -f "$NF" -t targets all 2>/dev/null | grep -E "otapackage|target-files-package|systemimage|super\.img" | head -n 20
+          } > "$HOME/artifacts/ninja-diagnostics.txt" 2>&1
+          for f in error.log verbose.log.gz soong.log; do
+            [ -f "$OUTD/$f" ] && cp "$OUTD/$f" "$HOME/artifacts/" || true
+          done
+          [ -f "$HOME/artifacts/error.log" ] && tail -n 100 "$HOME/artifacts/error.log" || true
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          OUT="$HOME/los-out/target/product/X6528"
+          mkdir -p "$HOME/artifacts"
+          if [ -f "$HOME/build.log" ]; then
+            tail -n 400 "$HOME/build.log" > "$HOME/artifacts/build-tail.txt" || true
+            grep -n "FAILED:\|ninja: build stopped\|error:\|Error:" "$HOME/build.log" | tail -n 200 > "$HOME/artifacts/build-errors.txt" || true
+          fi
+          if [ -d "$OUT" ]; then
+            echo "== OUT dir listing =="
+            ls -lah "$OUT" | tail -n 200 || true
+            echo "== OTA/zip/img candidates =="
+            find "$OUT" -maxdepth 1 -type f \( -name '*.zip' -o -name '*.img' \) -print | sort || true
+            cp -v "$OUT"/*X6528*.zip "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/lineage-*.zip "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/recovery.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/boot.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/vendor_boot.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/dtbo.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/super*.img "$HOME/artifacts/" 2>/dev/null || true
+          else
+            echo "OUT dir not found: $OUT"
+          fi
+          echo "== Collected artifacts =="
+          ls -lah "$HOME/artifacts" || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-X6528-artifacts
+          path: ~/artifacts/*
+          if-no-files-found: warn
