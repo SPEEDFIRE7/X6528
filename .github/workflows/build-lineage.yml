@@ -82,6 +82,11 @@ jobs:
           repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 --git-lfs --depth=1
           repo sync -c -j4 --force-sync --no-clone-bundle --no-tags
 
+      - name: Install Node.js for GoFile downloader
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
       - name: Install GoFile downloader
         run: |
           set -euo pipefail
