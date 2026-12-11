@@ -1,13 +1,19 @@
-name: Transfer PixelDrain files to GoFile
+name: Transfer X6528 vendor from PixelDrain to GoFile
 
 on:
   workflow_dispatch:
+    inputs:
+      vendor_url:
+        description: "PixelDrain vendor ZIP URL or file ID"
+        required: true
+        type: string
+        default: "https://pixeldrain.com/u/NisvfKZk"
 
 permissions:
   contents: read
 
 jobs:
-  transfer:
+  transfer-vendor:
     runs-on: namespace-profile-test
     timeout-minutes: 360
     steps:
@@ -17,9 +23,11 @@ jobs:
           sudo apt-get update
           sudo apt-get install -y curl jq
 
-      - name: Download from PixelDrain and upload to one GoFile folder
+      - name: Download vendor from PixelDrain and upload to GoFile
+        id: transfer
         env:
           GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+          VENDOR_INPUT: ${{ inputs.vendor_url }}
         run: |
           set -euo pipefail
 
@@ -27,78 +35,114 @@ jobs:
             echo "::error::GOFILE_TOKEN secret is missing."
             exit 1
           fi
-
-          mkdir -p "$RUNNER_TEMP/pd-gofile"
-          cd "$RUNNER_TEMP/pd-gofile"
-
-          # Resolve the authenticated GoFile account and its root folder.
-          ACCOUNT="$(curl -fsS -H "Authorization: Bearer $GOFILE_TOKEN" https://api.gofile.io/accounts/getid)"
-          test "$(jq -r '.status' <<< "$ACCOUNT")" = "ok" || {
-            echo "::error::GoFile rejected the token."
+          if [ -z "${VENDOR_INPUT:-}" ]; then
+            echo "::error::Vendor URL is empty."
             exit 1
-          }
+          fi
+
+          # Accept a full PixelDrain URL or a bare file ID.
+          if [[ "$VENDOR_INPUT" =~ pixeldrain\.com ]]; then
+            FILE_ID="$(printf '%s' "$VENDOR_INPUT" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##')"
+          else
+            FILE_ID="$VENDOR_INPUT"
+          fi
+          if [[ ! "$FILE_ID" =~ ^[A-Za-z0-9_-]+$ ]]; then
+            echo "::error::Could not parse the PixelDrain file ID."
+            exit 1
+          fi
+
+          WORKDIR="$RUNNER_TEMP/x6528-vendor-transfer"
+          mkdir -p "$WORKDIR"
+          cd "$WORKDIR"
+
+          echo "Checking available runner storage:"
+          df -h "$WORKDIR"
+
+          # Get the original filename from PixelDrain.
+          INFO="$(curl -fsSL --retry 4 --retry-delay 5 "https://pixeldrain.com/api/file/$FILE_ID/info")"
+          FILE_NAME="$(jq -r '.name // empty' <<< "$INFO")"
+          FILE_SIZE="$(jq -r '.size // 0' <<< "$INFO")"
+          if [ -z "$FILE_NAME" ] || [ "$FILE_SIZE" -le 0 ]; then
+            echo "::error::PixelDrain did not return valid vendor file metadata."
+            exit 1
+          fi
+          FILE_NAME="$(basename "$FILE_NAME")"
+          echo "Vendor archive: $FILE_NAME"
+          echo "Reported size: $FILE_SIZE bytes"
+
+          # Download happens on the remote Namespace runner, not on the phone.
+          echo "Downloading vendor archive to runner..."
+          curl -fL --retry 5 --retry-all-errors --retry-delay 10 \
+            --connect-timeout 30 \
+            "https://pixeldrain.com/api/file/$FILE_ID?download" \
+            -o "$FILE_NAME"
+
+          ACTUAL_SIZE="$(stat -c '%s' "$FILE_NAME")"
+          if [ "$ACTUAL_SIZE" -ne "$FILE_SIZE" ]; then
+            echo "::error::Downloaded size ($ACTUAL_SIZE) does not match PixelDrain size ($FILE_SIZE)."
+            exit 1
+          fi
+
+          # Resolve the GoFile account and its root folder.
+          ACCOUNT="$(curl -fsSL --retry 4 --retry-delay 5 \
+            -H "Authorization: Bearer $GOFILE_TOKEN" \
+            https://api.gofile.io/accounts/getid)"
+          if [ "$(jq -r '.status' <<< "$ACCOUNT")" != "ok" ]; then
+            echo "::error::GoFile rejected GOFILE_TOKEN."
+            exit 1
+          fi
           ACCOUNT_ID="$(jq -r '.data.id' <<< "$ACCOUNT")"
-          DETAILS="$(curl -fsS -H "Authorization: Bearer $GOFILE_TOKEN" "https://api.gofile.io/accounts/$ACCOUNT_ID")"
+          DETAILS="$(curl -fsSL --retry 4 --retry-delay 5 \
+            -H "Authorization: Bearer $GOFILE_TOKEN" \
+            "https://api.gofile.io/accounts/$ACCOUNT_ID")"
           ROOT_ID="$(jq -r '.data.rootFolder // empty' <<< "$DETAILS")"
-          test -n "$ROOT_ID" || {
-            echo "::error::Could not read the GoFile root folder."
+          if [ -z "$ROOT_ID" ]; then
+            echo "::error::Could not obtain the GoFile root folder."
             exit 1
-          }
+          fi
 
-          # Create one public folder for both files.
-          FOLDER="$(curl -fsS -X POST https://api.gofile.io/contents/createFolder \
+          # Create a dedicated public folder for the vendor archive.
+          FOLDER="$(curl -fsSL --retry 3 --retry-delay 5 \
+            -X POST https://api.gofile.io/contents/createFolder \
             -H "Authorization: Bearer $GOFILE_TOKEN" \
             -H "Content-Type: application/json" \
-            -d "$(jq -n --arg parent "$ROOT_ID" --arg name "X6528-PixelDrain-Transfer" '{parentFolderId:$parent,folderName:$name,public:true}')")"
-          test "$(jq -r '.status' <<< "$FOLDER")" = "ok" || {
-            echo "::error::GoFile could not create the destination folder."
+            -d "$(jq -n --arg parent "$ROOT_ID" '{parentFolderId:$parent,folderName:"X6528-Vendor",public:true}')")"
+          if [ "$(jq -r '.status' <<< "$FOLDER")" != "ok" ]; then
+            echo "::error::GoFile could not create the vendor folder."
             echo "$FOLDER" | jq -c '{status}'
             exit 1
-          }
+          fi
           FOLDER_ID="$(jq -r '.data.id' <<< "$FOLDER")"
-          FOLDER_CODE="$(jq -r '.data.code' <<< "$FOLDER")"
 
-          transfer_one() {
-            local id="$1"
-            local number="$2"
-            local info name safe_name response
+          # Upload the 1 GB vendor archive as a file, not as a GitHub artifact.
+          echo "Uploading vendor archive to GoFile..."
+          RESPONSE="$(curl -fL --retry 4 --retry-delay 10 \
+            --connect-timeout 30 \
+            -X POST https://upload.gofile.io/uploadfile \
+            -H "Authorization: Bearer $GOFILE_TOKEN" \
+            -F "file=@$FILE_NAME" \
+            -F "folderId=$FOLDER_ID")"
 
-            info="$(curl -fsS "https://pixeldrain.com/api/file/$id/info")"
-            name="$(jq -r '.name // empty' <<< "$info")"
-            if [ -z "$name" ]; then
-              echo "::error::PixelDrain did not return a filename for $id."
-              exit 1
-            fi
-            safe_name="$(basename "$name" | tr -cd '[:alnum:]. _-')"
-            [ -n "$safe_name" ] || safe_name="pixeldrain-$id.bin"
+          if [ "$(jq -r '.status' <<< "$RESPONSE")" != "ok" ]; then
+            echo "::error::GoFile upload did not return success."
+            echo "$RESPONSE" | jq -c '{status}'
+            exit 1
+          fi
 
-            echo "Downloading PixelDrain file $number: $safe_name"
-            # This runs on the remote runner, not on the user's phone or computer.
-            curl -fL --retry 3 --retry-delay 5 \
-              "https://pixeldrain.com/api/file/$id?download" \
-              -o "$safe_name"
-
-            test -s "$safe_name"
-            echo "Uploading $safe_name to GoFile"
-            response="$(curl -fsS -X POST https://upload.gofile.io/uploadfile \
-              -H "Authorization: Bearer $GOFILE_TOKEN" \
-              -F "file=@$safe_name" \
-              -F "folderId=$FOLDER_ID")"
-
-            test "$(jq -r '.status' <<< "$response")" = "ok" || {
-              echo "::error::GoFile upload failed for $safe_name."
-              echo "$response" | jq -c '{status}'
-              exit 1
-            }
-
-            echo "Uploaded: $(jq -r '.data.name' <<< "$response")"
-            rm -f "$safe_name"
-          }
-
-          transfer_one "a4hxSscN" "1"
-          transfer_one "NisvfKZk" "2"
-
-          SHARE_URL="https://gofile.io/d/$FOLDER_CODE"
+          SHARE_URL="$(jq -r '.data.downloadPage // empty' <<< "$RESPONSE")"
+          if [ -z "$SHARE_URL" ]; then
+            FOLDER_CODE="$(jq -r '.data.parentFolderCode // empty' <<< "$RESPONSE")"
+            [ -n "$FOLDER_CODE" ] && SHARE_URL="https://gofile.io/d/$FOLDER_CODE"
+          fi
           echo "share_url=$SHARE_URL" >> "$GITHUB_OUTPUT"
-          echo "Both files uploaded successfully: $SHARE_URL"
+          {
+            echo "## X6528 vendor upload completed"
+            echo
+            echo "- File: `$FILE_NAME`"
+            echo "- Size: $ACTUAL_SIZE bytes"
+            echo "- GoFile link: $SHARE_URL"
+          } >> "$GITHUB_STEP_SUMMARY"
 
+          echo "Vendor archive uploaded successfully."
+          echo "GoFile link: $SHARE_URL"
+          rm -f "$FILE_NAME"
