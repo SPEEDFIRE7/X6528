@@ -24,7 +24,7 @@ permissions:
 
 jobs:
   build:
-    runs-on: namespace-profile-test
+    runs-on: namespace-profile-speed
     timeout-minutes: 720
     steps:
       - name: Checkout (this repo)
