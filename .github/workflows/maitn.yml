@@ -181,7 +181,9 @@ jobs:
           ccache -M 10G || true
           source build/envsetup.sh
           lunch "${LUNCH_TARGET}"
-          mka bacon -j"$(nproc --all)" || m bacon -j"$(nproc --all)" 
+          # Don't fall back to a second build command: it hides the real failure.
+          # Capture the full log so the real failing target is visible in artifacts.
+          mka bacon -j"$(nproc --all)" 2>&1 | tee "$HOME/build.log"
 
       - name: Collect artifacts
         if: always()
@@ -189,14 +191,27 @@ jobs:
           set -euo pipefail
           OUT="$HOME/los/out/target/product/X6528"
           mkdir -p "$HOME/artifacts"
+          # Keep build log tail/small logs for diagnosis (full log can be huge)
+          if [ -f "$HOME/build.log" ]; then
+            tail -n 400 "$HOME/build.log" > "$HOME/artifacts/build-tail.txt" || true
+            grep -n "FAILED:\|ninja: build stopped\|error:\|Error:" "$HOME/build.log" | tail -n 200 > "$HOME/artifacts/build-errors.txt" || true
+          fi
           if [ -d "$OUT" ]; then
+            echo "== OUT dir listing =="
+            ls -lah "$OUT" | tail -n 200 || true
+            echo "== OTA/zip/img candidates =="
+            find "$OUT" -maxdepth 1 -type f \( -name '*.zip' -o -name '*.img' \) -print | sort || true
             cp -v "$OUT"/*X6528*.zip "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/lineage-*.zip "$HOME/artifacts/" 2>/dev/null || true
             cp -v "$OUT"/recovery.img "$HOME/artifacts/" 2>/dev/null || true
             cp -v "$OUT"/boot.img "$HOME/artifacts/" 2>/dev/null || true
             cp -v "$OUT"/vendor_boot.img "$HOME/artifacts/" 2>/dev/null || true
             cp -v "$OUT"/dtbo.img "$HOME/artifacts/" 2>/dev/null || true
             cp -v "$OUT"/super*.img "$HOME/artifacts/" 2>/dev/null || true
+          else
+            echo "OUT dir not found: $OUT"
           fi
+          echo "== Collected artifacts =="
           ls -lah "$HOME/artifacts" || true
 
       - name: Upload artifacts
