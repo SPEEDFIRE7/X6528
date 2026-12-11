@@ -1,0 +1,208 @@
+name: Build LineageOS 20.0 (Infinix X6528)
+
+on:
+  workflow_dispatch:
+    inputs:
+      device_branch:
+        description: "Branch containing device tree (device/infinix/X6528)"
+        required: true
+        default: "device/X6528"
+        type: string
+      vendor_branch:
+        description: "Branch containing vendor blobs (vendor/infinix/X6528). Ignored if vendor_pixeldrain is set."
+        required: true
+        default: "vendor/X6528"
+        type: string
+      device_pixeldrain:
+        description: "Optional URL/ID for device_infinix_X6528.zip (PixelDrain ID/link or direct URL like GitHub Release asset)"
+        required: false
+        default: ""
+        type: string
+      vendor_pixeldrain:
+        description: "Optional URL/ID for vendor_infinix_X6528.zip (PixelDrain ID/link or direct URL like GitHub Release asset)"
+        required: false
+        default: ""
+        type: string
+      lunch_target:
+        description: "Lunch target"
+        required: true
+        default: "lineage_X6528-userdebug"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: namespace-profile-test
+    timeout-minutes: 720
+    steps:
+      - name: Checkout (this repo)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          echo "Before:"
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          echo "After:"
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf \
+            imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 \
+            libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync \
+            schedtool squashfs-tools xsltproc zip zlib1g-dev python3 python-is-python3 unzip openjdk-11-jdk
+          git lfs install
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global color.ui false
+
+      - name: Install repo tool
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -s https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Init LineageOS 20.0 manifest
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/los"
+          cd "$HOME/los"
+          repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 --git-lfs --depth=1
+          repo sync -c -j4 --force-sync --no-clone-bundle --no-tags
+
+      - name: Fetch device tree
+        env:
+          DEVICE_BRANCH: ${{ inputs.device_branch }}
+          PD_DEVICE: ${{ inputs.device_pixeldrain }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/los/device/infinix"
+          if [ -n "${PD_DEVICE}" ]; then
+            if echo "${PD_DEVICE}" | grep -Eq '^https?://'; then
+              if echo "${PD_DEVICE}" | grep -Eq 'pixeldrain\.com'; then
+                get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
+                ID="$(get_pd_id "${PD_DEVICE}")"
+                URL="https://pixeldrain.com/api/file/${ID}?download"
+              else
+                URL="${PD_DEVICE}"
+              fi
+            else
+              URL="https://pixeldrain.com/api/file/${PD_DEVICE}?download"
+            fi
+            if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
+              curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/device.zip "${URL}"
+            else
+              curl -L --fail --retry 3 -o /tmp/device.zip "${URL}"
+            fi
+            rm -rf /tmp/dx && mkdir -p /tmp/dx
+            unzip -q /tmp/device.zip -d /tmp/dx
+            SRC="$(find /tmp/dx -maxdepth 3 -type d -name X6528 | head -n 1 || true)"
+            if [ -z "$SRC" ]; then echo "X6528 not found in device zip"; exit 1; fi
+            rm -rf "$HOME/los/device/infinix/X6528"
+            cp -a "$SRC" "$HOME/los/device/infinix/X6528"
+          else
+            git clone --depth=1 -b "${DEVICE_BRANCH}" "https://github.com/${REPO}.git" /tmp/device_src
+            if [ -d /tmp/device_src/device/infinix/X6528 ]; then
+              rm -rf "$HOME/los/device/infinix/X6528"
+              cp -a /tmp/device_src/device/infinix/X6528 "$HOME/los/device/infinix/X6528"
+            else
+              echo "device/infinix/X6528 not found in branch ${DEVICE_BRANCH}"
+              exit 1
+            fi
+          fi
+          test -f "$HOME/los/device/infinix/X6528/lineage_X6528.mk"
+
+      - name: Fetch vendor blobs
+        env:
+          VENDOR_BRANCH: ${{ inputs.vendor_branch }}
+          PD_VENDOR: ${{ inputs.vendor_pixeldrain }}
+          REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/los/vendor/infinix"
+          if [ -n "${PD_VENDOR}" ]; then
+            if echo "${PD_VENDOR}" | grep -Eq '^https?://'; then
+              if echo "${PD_VENDOR}" | grep -Eq 'pixeldrain\.com'; then
+                get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
+                ID="$(get_pd_id "${PD_VENDOR}")"
+                URL="https://pixeldrain.com/api/file/${ID}?download"
+              else
+                URL="${PD_VENDOR}"
+              fi
+            else
+              URL="https://pixeldrain.com/api/file/${PD_VENDOR}?download"
+            fi
+            if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
+              curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/vendor.zip "${URL}"
+            else
+              curl -L --fail --retry 3 -o /tmp/vendor.zip "${URL}"
+            fi
+            rm -rf /tmp/vx && mkdir -p /tmp/vx
+            unzip -q /tmp/vendor.zip -d /tmp/vx
+            SRC="$(find /tmp/vx -maxdepth 3 -type d -name X6528 | head -n 1 || true)"
+            if [ -z "$SRC" ]; then echo "X6528 not found in vendor zip"; exit 1; fi
+            rm -rf "$HOME/los/vendor/infinix/X6528"
+            cp -a "$SRC" "$HOME/los/vendor/infinix/X6528"
+          else
+            git clone --depth=1 -b "${VENDOR_BRANCH}" "https://github.com/${REPO}.git" /tmp/vendor_src
+            if [ -d /tmp/vendor_src/vendor/infinix/X6528 ]; then
+              rm -rf "$HOME/los/vendor/infinix/X6528"
+              cp -a /tmp/vendor_src/vendor/infinix/X6528 "$HOME/los/vendor/infinix/X6528"
+            else
+              echo "vendor/infinix/X6528 not found in branch ${VENDOR_BRANCH}"
+              exit 1
+            fi
+          fi
+          test -d "$HOME/los/vendor/infinix/X6528/proprietary"
+
+      - name: Build
+        env:
+          LUNCH_TARGET: ${{ inputs.lunch_target }}
+        run: |
+          set -euo pipefail
+          cd "$HOME/los"
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
+          ccache -M 10G || true
+          source build/envsetup.sh
+          lunch "${LUNCH_TARGET}"
+          mka bacon -j"$(nproc --all)" || m bacon -j"$(nproc --all)"
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          OUT="$HOME/los/out/target/product/X6528"
+          mkdir -p "$HOME/artifacts"
+          if [ -d "$OUT" ]; then
+            cp -v "$OUT"/*X6528*.zip "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/recovery.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/boot.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/vendor_boot.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/dtbo.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/super*.img "$HOME/artifacts/" 2>/dev/null || true
+          fi
+          ls -lah "$HOME/artifacts" || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-X6528-artifacts
+          path: ~/artifacts/*
+          if-no-files-found: warn
