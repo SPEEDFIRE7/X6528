@@ -1,0 +1,111 @@
+name: Transfer PixelDrain files to GoFile
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  transfer:
+    runs-on: namespace-profile-test
+    timeout-minutes: 360
+    steps:
+      - name: Install transfer tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y curl jq
+
+      - name: Download from PixelDrain and upload to one GoFile folder
+        env:
+          GOFILE_TOKEN: ${{ secrets.GOFILE_TOKEN }}
+        run: |
+          set -euo pipefail
+
+          if [ -z "${GOFILE_TOKEN:-}" ]; then
+            echo "::error::GOFILE_TOKEN secret is missing."
+            exit 1
+          fi
+
+          mkdir -p "$RUNNER_TEMP/pd-gofile"
+          cd "$RUNNER_TEMP/pd-gofile"
+
+          # Resolve the authenticated GoFile account and its root folder.
+          ACCOUNT="$(curl -fsS -H "Authorization: Bearer $GOFILE_TOKEN" https://api.gofile.io/accounts/getid)"
+          test "$(jq -r '.status' <<< "$ACCOUNT")" = "ok" || {
+            echo "::error::GoFile rejected the token."
+            exit 1
+          }
+          ACCOUNT_ID="$(jq -r '.data.id' <<< "$ACCOUNT")"
+          DETAILS="$(curl -fsS -H "Authorization: Bearer $GOFILE_TOKEN" "https://api.gofile.io/accounts/$ACCOUNT_ID")"
+          ROOT_ID="$(jq -r '.data.rootFolder // empty' <<< "$DETAILS")"
+          test -n "$ROOT_ID" || {
+            echo "::error::Could not read the GoFile root folder."
+            exit 1
+          }
+
+          # Create one public folder for both files.
+          FOLDER="$(curl -fsS -X POST https://api.gofile.io/contents/createFolder \
+            -H "Authorization: Bearer $GOFILE_TOKEN" \
+            -H "Content-Type: application/json" \
+            -d "$(jq -n --arg parent "$ROOT_ID" --arg name "X6528-PixelDrain-Transfer" '{parentFolderId:$parent,folderName:$name,public:true}')")"
+          test "$(jq -r '.status' <<< "$FOLDER")" = "ok" || {
+            echo "::error::GoFile could not create the destination folder."
+            echo "$FOLDER" | jq -c '{status}'
+            exit 1
+          }
+          FOLDER_ID="$(jq -r '.data.id' <<< "$FOLDER")"
+          FOLDER_CODE="$(jq -r '.data.code' <<< "$FOLDER")"
+
+          transfer_one() {
+            local id="$1"
+            local number="$2"
+            local info name safe_name response
+
+            info="$(curl -fsS "https://pixeldrain.com/api/file/$id/info")"
+            name="$(jq -r '.name // empty' <<< "$info")"
+            if [ -z "$name" ]; then
+              echo "::error::PixelDrain did not return a filename for $id."
+              exit 1
+            fi
+            safe_name="$(basename "$name" | tr -cd '[:alnum:]. _-')"
+            [ -n "$safe_name" ] || safe_name="pixeldrain-$id.bin"
+
+            echo "Downloading PixelDrain file $number: $safe_name"
+            # This runs on the remote runner, not on the user's phone or computer.
+            curl -fL --retry 3 --retry-delay 5 \
+              "https://pixeldrain.com/api/file/$id?download" \
+              -o "$safe_name"
+
+            test -s "$safe_name"
+            echo "Uploading $safe_name to GoFile"
+            response="$(curl -fsS -X POST https://upload.gofile.io/uploadfile \
+              -H "Authorization: Bearer $GOFILE_TOKEN" \
+              -F "file=@$safe_name" \
+              -F "folderId=$FOLDER_ID")"
+
+            test "$(jq -r '.status' <<< "$response")" = "ok" || {
+              echo "::error::GoFile upload failed for $safe_name."
+              echo "$response" | jq -c '{status}'
+              exit 1
+            }
+
+            echo "Uploaded: $(jq -r '.data.name' <<< "$response")"
+            rm -f "$safe_name"
+          }
+
+          transfer_one "a4hxSscN" "1"
+          transfer_one "NisvfKZk" "2"
+
+          SHARE_URL="https://gofile.io/d/$FOLDER_CODE"
+          echo "share_url=$SHARE_URL" >> "$GITHUB_OUTPUT"
+          echo "Both files uploaded successfully: $SHARE_URL"
+
+      - name: Show GoFile share link
+        if: success()
+        run: |
+          echo "GoFile folder: https://gofile.io/d/$(
+            curl -fsS -H "Authorization: Bearer ${{ secrets.GOFILE_TOKEN }}" https://api.gofile.io/accounts/getid >/dev/null
+            echo "Open the workflow log for the share URL printed in the transfer step."
+          )"
