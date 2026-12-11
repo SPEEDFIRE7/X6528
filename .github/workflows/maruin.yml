@@ -158,12 +158,11 @@ jobs:
         run: |
           set -eo pipefail
           cd "$HOME/los"
-          # This runner profile can use persistent cache; stale out/ninja state can
-          # make ninja think targets are already built when outputs are missing.
-          rm -rf "out/target/product/X6528"
-          rm -rf "out/soong/.intermediates/build/make/packaging" "out/soong/.intermediates/build/make/tools"
-          rm -f out/.ninja_* out/*.ninja out/soong/build.ninja out/soong/*.ninja out/combined-*.ninja
-          find out/soong -maxdepth 2 -type f -name '*.ninja*' -delete 2>/dev/null || true
+          # IMPORTANT: do NOT use the default out/ directory (it can be stale on cached runners).
+          # Build in a fresh directory outside the source tree.
+          export OUT_DIR="$HOME/los-out"
+          rm -rf "$OUT_DIR"
+          mkdir -p "$OUT_DIR"
           export USE_CCACHE=1
           export CCACHE_EXEC=/usr/bin/ccache
           ccache -M 10G || true
@@ -176,7 +175,7 @@ jobs:
         if: always()
         run: |
           set -euo pipefail
-          OUT="$HOME/los/out/target/product/X6528"
+          OUT="$HOME/los-out/target/product/X6528"
           mkdir -p "$HOME/artifacts"
           if [ -f "$HOME/build.log" ]; then
             tail -n 400 "$HOME/build.log" > "$HOME/artifacts/build-tail.txt" || true
