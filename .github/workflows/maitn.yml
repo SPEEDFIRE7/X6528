@@ -1,27 +1,17 @@
-name: Build LineageOS 20.0 (Infinix X6528)
+name: Build LineageOS 20.0 (Infinix X6528) - PixelDrain only
 
 on:
   workflow_dispatch:
     inputs:
-      device_branch:
-        description: "Branch containing device tree (device/infinix/X6528)"
+      device_zip_url:
+        description: "PixelDrain URL/ID or direct ZIP URL for device_infinix_X6528.zip"
         required: true
-        default: "device/X6528"
+        default: "https://pixeldrain.com/u/a4hxSscN"
         type: string
-      vendor_branch:
-        description: "Branch containing vendor blobs (vendor/infinix/X6528). Ignored if vendor_pixeldrain is set."
+      vendor_zip_url:
+        description: "PixelDrain URL/ID or direct ZIP URL for vendor_infinix_X6528.zip"
         required: true
-        default: "vendor/X6528"
-        type: string
-      device_pixeldrain:
-        description: "Optional URL/ID for device_infinix_X6528.zip (PixelDrain ID/link or direct URL like GitHub Release asset)"
-        required: false
-        default: ""
-        type: string
-      vendor_pixeldrain:
-        description: "Optional URL/ID for vendor_infinix_X6528.zip (PixelDrain ID/link or direct URL like GitHub Release asset)"
-        required: false
-        default: ""
+        default: "https://pixeldrain.com/u/nwbEY7Cq"
         type: string
       lunch_target:
         description: "Lunch target"
@@ -82,92 +72,84 @@ jobs:
           repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 --git-lfs --depth=1
           repo sync -c -j4 --force-sync --no-clone-bundle --no-tags
 
-      - name: Fetch device tree
+      - name: Fetch device tree (ZIP URL / PixelDrain)
         env:
-          DEVICE_BRANCH: ${{ inputs.device_branch }}
-          PD_DEVICE: ${{ inputs.device_pixeldrain }}
-          REPO: ${{ github.repository }}
+          ZIP_INPUT: ${{ inputs.device_zip_url }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/los/device/infinix"
-          if [ -n "${PD_DEVICE}" ]; then
-            if echo "${PD_DEVICE}" | grep -Eq '^https?://'; then
-              if echo "${PD_DEVICE}" | grep -Eq 'pixeldrain\.com'; then
-                get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
-                ID="$(get_pd_id "${PD_DEVICE}")"
-                URL="https://pixeldrain.com/api/file/${ID}?download"
-              else
-                URL="${PD_DEVICE}"
-              fi
+          if echo "${ZIP_INPUT}" | grep -Eq '^https?://'; then
+            if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\.com'; then
+              get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
+              ID="$(get_pd_id "${ZIP_INPUT}")"
+              URL="https://pixeldrain.com/api/file/${ID}?download"
             else
-              URL="https://pixeldrain.com/api/file/${PD_DEVICE}?download"
+              URL="${ZIP_INPUT}"
             fi
-            if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
-              curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/device.zip "${URL}"
-            else
-              curl -L --fail --retry 3 -o /tmp/device.zip "${URL}"
-            fi
-            rm -rf /tmp/dx && mkdir -p /tmp/dx
-            unzip -q /tmp/device.zip -d /tmp/dx
-            SRC="$(find /tmp/dx -maxdepth 3 -type d -name X6528 | head -n 1 || true)"
-            if [ -z "$SRC" ]; then echo "X6528 not found in device zip"; exit 1; fi
-            rm -rf "$HOME/los/device/infinix/X6528"
-            cp -a "$SRC" "$HOME/los/device/infinix/X6528"
           else
-            git clone --depth=1 -b "${DEVICE_BRANCH}" "https://github.com/${REPO}.git" /tmp/device_src
-            if [ -d /tmp/device_src/device/infinix/X6528 ]; then
-              rm -rf "$HOME/los/device/infinix/X6528"
-              cp -a /tmp/device_src/device/infinix/X6528 "$HOME/los/device/infinix/X6528"
-            else
-              echo "device/infinix/X6528 not found in branch ${DEVICE_BRANCH}"
-              exit 1
-            fi
+            URL="https://pixeldrain.com/api/file/${ZIP_INPUT}?download"
           fi
+          echo "Downloading device ZIP from: ${URL}"
+          if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
+            curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/device.zip "${URL}"
+          else
+            curl -L --fail --retry 3 -o /tmp/device.zip "${URL}"
+          fi
+          rm -rf /tmp/dx && mkdir -p /tmp/dx
+          unzip -q /tmp/device.zip -d /tmp/dx
+          SRC="$(find /tmp/dx -maxdepth 4 -type f -name lineage_X6528.mk | head -n 1 || true)"
+          if [ -z "$SRC" ]; then
+            SRC_DIR="$(find /tmp/dx -maxdepth 4 -type d -name X6528 | head -n 1 || true)"
+          else
+            SRC_DIR="$(dirname "$SRC")"
+          fi
+          if [ -z "${SRC_DIR}" ] || [ ! -d "${SRC_DIR}" ]; then
+            echo "X6528 device tree not found inside ZIP"
+            find /tmp/dx -maxdepth 4 -type d | head -n 50
+            exit 1
+          fi
+          rm -rf "$HOME/los/device/infinix/X6528"
+          cp -a "$SRC_DIR" "$HOME/los/device/infinix/X6528"
           test -f "$HOME/los/device/infinix/X6528/lineage_X6528.mk"
 
-      - name: Fetch vendor blobs
+      - name: Fetch vendor blobs (ZIP URL / PixelDrain)
         env:
-          VENDOR_BRANCH: ${{ inputs.vendor_branch }}
-          PD_VENDOR: ${{ inputs.vendor_pixeldrain }}
-          REPO: ${{ github.repository }}
+          ZIP_INPUT: ${{ inputs.vendor_zip_url }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/los/vendor/infinix"
-          if [ -n "${PD_VENDOR}" ]; then
-            if echo "${PD_VENDOR}" | grep -Eq '^https?://'; then
-              if echo "${PD_VENDOR}" | grep -Eq 'pixeldrain\.com'; then
-                get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
-                ID="$(get_pd_id "${PD_VENDOR}")"
-                URL="https://pixeldrain.com/api/file/${ID}?download"
-              else
-                URL="${PD_VENDOR}"
-              fi
+          if echo "${ZIP_INPUT}" | grep -Eq '^https?://'; then
+            if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\.com'; then
+              get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
+              ID="$(get_pd_id "${ZIP_INPUT}")"
+              URL="https://pixeldrain.com/api/file/${ID}?download"
             else
-              URL="https://pixeldrain.com/api/file/${PD_VENDOR}?download"
+              URL="${ZIP_INPUT}"
             fi
-            if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
-              curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/vendor.zip "${URL}"
-            else
-              curl -L --fail --retry 3 -o /tmp/vendor.zip "${URL}"
-            fi
-            rm -rf /tmp/vx && mkdir -p /tmp/vx
-            unzip -q /tmp/vendor.zip -d /tmp/vx
-            SRC="$(find /tmp/vx -maxdepth 3 -type d -name X6528 | head -n 1 || true)"
-            if [ -z "$SRC" ]; then echo "X6528 not found in vendor zip"; exit 1; fi
-            rm -rf "$HOME/los/vendor/infinix/X6528"
-            cp -a "$SRC" "$HOME/los/vendor/infinix/X6528"
           else
-            git clone --depth=1 -b "${VENDOR_BRANCH}" "https://github.com/${REPO}.git" /tmp/vendor_src
-            if [ -d /tmp/vendor_src/vendor/infinix/X6528 ]; then
-              rm -rf "$HOME/los/vendor/infinix/X6528"
-              cp -a /tmp/vendor_src/vendor/infinix/X6528 "$HOME/los/vendor/infinix/X6528"
-            else
-              echo "vendor/infinix/X6528 not found in branch ${VENDOR_BRANCH}"
-              exit 1
-            fi
+            URL="https://pixeldrain.com/api/file/${ZIP_INPUT}?download"
           fi
+          echo "Downloading vendor ZIP from: ${URL}"
+          if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
+            curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/vendor.zip "${URL}"
+          else
+            curl -L --fail --retry 3 -o /tmp/vendor.zip "${URL}"
+          fi
+          rm -rf /tmp/vx && mkdir -p /tmp/vx
+          unzip -q /tmp/vendor.zip -d /tmp/vx
+          SRC_DIR="$(find /tmp/vx -maxdepth 4 -type d -path '*/vendor/infinix/X6528' | head -n 1 || true)"
+          if [ -z "${SRC_DIR}" ]; then
+            SRC_DIR="$(find /tmp/vx -maxdepth 4 -type d -name X6528 | head -n 1 || true)"
+          fi
+          if [ -z "${SRC_DIR}" ] || [ ! -d "${SRC_DIR}" ]; then
+            echo "X6528 vendor blobs not found inside ZIP"
+            find /tmp/vx -maxdepth 4 -type d | head -n 50
+            exit 1
+          fi
+          rm -rf "$HOME/los/vendor/infinix/X6528"
+          cp -a "$SRC_DIR" "$HOME/los/vendor/infinix/X6528"
           test -d "$HOME/los/vendor/infinix/X6528/proprietary"
 
       - name: Build
@@ -176,13 +158,18 @@ jobs:
         run: |
           set -eo pipefail
           cd "$HOME/los"
+          # This runner profile can use persistent cache; stale out/ninja state can
+          # make ninja think targets are already built when outputs are missing.
+          rm -rf "out/target/product/X6528"
+          rm -rf "out/soong/.intermediates/build/make/packaging" "out/soong/.intermediates/build/make/tools"
+          rm -f out/.ninja_* out/*.ninja out/soong/build.ninja out/soong/*.ninja out/combined-*.ninja
+          find out/soong -maxdepth 2 -type f -name '*.ninja*' -delete 2>/dev/null || true
           export USE_CCACHE=1
           export CCACHE_EXEC=/usr/bin/ccache
           ccache -M 10G || true
           source build/envsetup.sh
           lunch "${LUNCH_TARGET}"
           # Don't fall back to a second build command: it hides the real failure.
-          # Capture the full log so the real failing target is visible in artifacts.
           mka bacon -j"$(nproc --all)" 2>&1 | tee "$HOME/build.log"
 
       - name: Collect artifacts
@@ -191,7 +178,6 @@ jobs:
           set -euo pipefail
           OUT="$HOME/los/out/target/product/X6528"
           mkdir -p "$HOME/artifacts"
-          # Keep build log tail/small logs for diagnosis (full log can be huge)
           if [ -f "$HOME/build.log" ]; then
             tail -n 400 "$HOME/build.log" > "$HOME/artifacts/build-tail.txt" || true
             grep -n "FAILED:\|ninja: build stopped\|error:\|Error:" "$HOME/build.log" | tail -n 200 > "$HOME/artifacts/build-errors.txt" || true
