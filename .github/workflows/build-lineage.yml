@@ -99,7 +99,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$HOME/los/device/infinix"
-          if echo "${ZIP_INPUT}" | grep -Eq 'gofile\\.io/d/'; then
+          if echo "${ZIP_INPUT}" | grep -Eq 'gofile\.io/d/'; then
             mkdir -p /tmp/gofile-device
             gofile-dl -o /tmp/gofile-device "${ZIP_INPUT}"
             ZIP_FILE="$(find /tmp/gofile-device -type f -iname '*.zip' -print -quit)"
@@ -111,8 +111,8 @@ jobs:
             cp "${ZIP_FILE}" /tmp/device.zip
           else
             if echo "${ZIP_INPUT}" | grep -Eq '^https?://'; then
-              if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\\.com'; then
-                ID="$(echo "${ZIP_INPUT}" | sed -E 's#.*pixeldrain\\.com/(u|file|api/file)/##; s#[/?].*$##')"
+              if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\.com'; then
+                ID="$(echo "${ZIP_INPUT}" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##')"
                 URL="https://pixeldrain.com/api/file/${ID}?download"
               else
                 URL="${ZIP_INPUT}"
@@ -121,7 +121,7 @@ jobs:
               URL="https://pixeldrain.com/api/file/${ZIP_INPUT}?download"
             fi
             echo "Downloading device ZIP from: ${URL}"
-            if echo "${URL}" | grep -Eq 'github\\.com/.*/releases/download/'; then
+            if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
               curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/device.zip "${URL}"
             else
               curl -L --fail --retry 3 -o /tmp/device.zip "${URL}"
@@ -151,7 +151,7 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p "$HOME/los/vendor/infinix"
-          if echo "${ZIP_INPUT}" | grep -Eq 'gofile\\.io/d/'; then
+          if echo "${ZIP_INPUT}" | grep -Eq 'gofile\.io/d/'; then
             mkdir -p /tmp/gofile-vendor
             gofile-dl -o /tmp/gofile-vendor "${ZIP_INPUT}"
             ZIP_FILE="$(find /tmp/gofile-vendor -type f -iname '*.zip' -print -quit)"
@@ -163,8 +163,8 @@ jobs:
             cp "${ZIP_FILE}" /tmp/vendor.zip
           else
             if echo "${ZIP_INPUT}" | grep -Eq '^https?://'; then
-              if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\\.com'; then
-                ID="$(echo "${ZIP_INPUT}" | sed -E 's#.*pixeldrain\\.com/(u|file|api/file)/##; s#[/?].*$##')"
+              if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\.com'; then
+                ID="$(echo "${ZIP_INPUT}" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##')"
                 URL="https://pixeldrain.com/api/file/${ID}?download"
               else
                 URL="${ZIP_INPUT}"
@@ -173,7 +173,7 @@ jobs:
               URL="https://pixeldrain.com/api/file/${ZIP_INPUT}?download"
             fi
             echo "Downloading vendor ZIP from: ${URL}"
-            if echo "${URL}" | grep -Eq 'github\\.com/.*/releases/download/'; then
+            if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
               curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/vendor.zip "${URL}"
             else
               curl -L --fail --retry 3 -o /tmp/vendor.zip "${URL}"
