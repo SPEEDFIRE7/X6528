@@ -102,10 +102,3 @@ jobs:
           echo "share_url=$SHARE_URL" >> "$GITHUB_OUTPUT"
           echo "Both files uploaded successfully: $SHARE_URL"
 
-      - name: Show GoFile share link
-        if: success()
-        run: |
-          echo "GoFile folder: https://gofile.io/d/$(
-            curl -fsS -H "Authorization: Bearer ${{ secrets.GOFILE_TOKEN }}" https://api.gofile.io/accounts/getid >/dev/null
-            echo "Open the workflow log for the share URL printed in the transfer step."
-          )"
