@@ -228,6 +228,21 @@ jobs:
           fi
           echo "Kernel copy entries removed (or were already absent)"
 
+          # LineageOS 20 / Android 13 creates PRODUCT_OUT/dtb.img only when
+          # BOARD_PREBUILT_DTBIMAGE_DIR contains one or more *.dtb files.
+          # Keep the original prebuilt/dtb.img unchanged for mkbootimg --dtb.
+          if grep -q '^BOARD_INCLUDE_DTB_IN_BOOTIMG := true' "$DEV/BoardConfig.mk"; then
+            test -s "$DEV/prebuilt/dtb.img"
+            mkdir -p "$DEV/prebuilt/dtb"
+            cp -f "$DEV/prebuilt/dtb.img" "$DEV/prebuilt/dtb/X6528.dtb"
+            if ! grep -q '^BOARD_PREBUILT_DTBIMAGE_DIR *:=' "$DEV/BoardConfig.mk"; then
+              sed -i '/^BOARD_INCLUDE_DTB_IN_BOOTIMG := true/a BOARD_PREBUILT_DTBIMAGE_DIR := $(DEVICE_PATH)/prebuilt/dtb' "$DEV/BoardConfig.mk"
+            fi
+            grep -q '^BOARD_PREBUILT_DTBIMAGE_DIR *:=' "$DEV/BoardConfig.mk"
+            test -s "$DEV/prebuilt/dtb/X6528.dtb"
+            echo "Configured prebuilt DTB directory for Android 13 packaging"
+          fi
+
       - name: Generate vendor makefiles if missing
         run: |
           set -eo pipefail
