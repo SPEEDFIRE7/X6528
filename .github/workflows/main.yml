@@ -1,0 +1,102 @@
+name: Upload device/vendor zips to GitHub Release (from PixelDrain)
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "What to upload (device, vendor, or both)"
+        required: true
+        default: "both"
+        type: choice
+        options:
+          - both
+          - device
+          - vendor
+      device_pixeldrain:
+        description: "PixelDrain URL or file ID for device_infinix_X6528.zip"
+        required: false
+        default: ""
+        type: string
+      vendor_pixeldrain:
+        description: "PixelDrain URL or file ID for vendor_infinix_X6528.zip"
+        required: false
+        default: ""
+        type: string
+      release_tag:
+        description: "Release tag to create/update"
+        required: true
+        default: "X6528-vendor-device"
+        type: string
+      release_name:
+        description: "Release name"
+        required: true
+        default: "Infinix X6528 (HOT 40i) device/vendor blobs"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  upload-release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y curl
+
+      - name: Prepare release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          NAME: ${{ inputs.release_name }}
+        run: |
+          set -euo pipefail
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG already exists"
+          else
+            gh release create "$TAG" --title "$NAME" --notes "Device/vendor sources for Infinix X6528 (HOT 40i, ums9230). Uploaded from PixelDrain zips."
+          fi
+
+      - name: Upload device zip
+        if: ${{ inputs.target == 'both' || inputs.target == 'device' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          PD_DEVICE: ${{ inputs.device_pixeldrain }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PD_DEVICE}" ]; then
+            echo "device_pixeldrain input is required when uploading device"
+            exit 1
+          fi
+          get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
+          ID="$(get_pd_id "${PD_DEVICE}")"
+          echo "Downloading device zip from PixelDrain id: ${ID}"
+          curl -L --fail --retry 3 -o /tmp/device_infinix_X6528.zip "https://pixeldrain.com/api/file/${ID}?download"
+          ls -lh /tmp/device_infinix_X6528.zip
+          gh release upload "$TAG" /tmp/device_infinix_X6528.zip --clobber
+          rm -f /tmp/device_infinix_X6528.zip
+
+      - name: Upload vendor zip
+        if: ${{ inputs.target == 'both' || inputs.target == 'vendor' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.release_tag }}
+          PD_VENDOR: ${{ inputs.vendor_pixeldrain }}
+        run: |
+          set -euo pipefail
+          if [ -z "${PD_VENDOR}" ]; then
+            echo "vendor_pixeldrain input is required when uploading vendor"
+            exit 1
+          fi
+          get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
+          ID="$(get_pd_id "${PD_VENDOR}")"
+          echo "Downloading vendor zip from PixelDrain id: ${ID}"
+          curl -L --fail --retry 3 -o /tmp/vendor_infinix_X6528.zip "https://pixeldrain.com/api/file/${ID}?download"
+          ls -lh /tmp/vendor_infinix_X6528.zip
+          gh release upload "$TAG" /tmp/vendor_infinix_X6528.zip --clobber
+          rm -f /tmp/vendor_infinix_X6528.zip
