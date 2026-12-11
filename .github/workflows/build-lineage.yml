@@ -1,17 +1,17 @@
-name: Build LineageOS 20.0 (Infinix X6528) - PixelDrain only
+name: Build LineageOS 20.0 (Infinix X6528) - GoFile sources
 
 on:
   workflow_dispatch:
     inputs:
       device_zip_url:
-        description: "PixelDrain URL/ID or direct ZIP URL for device_infinix_X6528.zip"
+        description: "GoFile share URL or direct ZIP URL for device_infinix_X6528.zip"
         required: true
-        default: "https://pixeldrain.com/u/a4hxSscN"
+        default: "https://gofile.io/d/daxou4vK"
         type: string
       vendor_zip_url:
-        description: "PixelDrain URL/ID or direct ZIP URL for vendor_infinix_X6528.zip"
+        description: "GoFile share URL or direct ZIP URL for vendor_infinix_X6528.zip"
         required: true
-        default: "https://pixeldrain.com/u/nwbEY7Cq"
+        default: "https://gofile.io/d/9g6EOKxV"
         type: string
       device_mk_url:
         description: "(Optional) PixelDrain URL/ID of a corrected device.mk that overrides the one inside the device ZIP"
@@ -82,29 +82,45 @@ jobs:
           repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 --git-lfs --depth=1
           repo sync -c -j4 --force-sync --no-clone-bundle --no-tags
 
-      - name: Fetch device tree (ZIP URL / PixelDrain)
+      - name: Install GoFile downloader
+        run: |
+          set -euo pipefail
+          npm install -g gofile-dl
+
+      - name: Fetch device tree (GoFile / direct ZIP URL)
         env:
           ZIP_INPUT: ${{ inputs.device_zip_url }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/los/device/infinix"
-          if echo "${ZIP_INPUT}" | grep -Eq '^https?://'; then
-            if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\.com'; then
-              get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
-              ID="$(get_pd_id "${ZIP_INPUT}")"
-              URL="https://pixeldrain.com/api/file/${ID}?download"
-            else
-              URL="${ZIP_INPUT}"
+          if echo "${ZIP_INPUT}" | grep -Eq 'gofile\\.io/d/'; then
+            mkdir -p /tmp/gofile-device
+            gofile-dl -o /tmp/gofile-device "${ZIP_INPUT}"
+            ZIP_FILE="$(find /tmp/gofile-device -type f -iname '*.zip' -print -quit)"
+            if [ -z "${ZIP_FILE}" ]; then
+              echo "No ZIP archive was downloaded from GoFile device share"
+              find /tmp/gofile-device -maxdepth 4 -type f -print
+              exit 1
             fi
+            cp "${ZIP_FILE}" /tmp/device.zip
           else
-            URL="https://pixeldrain.com/api/file/${ZIP_INPUT}?download"
-          fi
-          echo "Downloading device ZIP from: ${URL}"
-          if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
-            curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/device.zip "${URL}"
-          else
-            curl -L --fail --retry 3 -o /tmp/device.zip "${URL}"
+            if echo "${ZIP_INPUT}" | grep -Eq '^https?://'; then
+              if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\\.com'; then
+                ID="$(echo "${ZIP_INPUT}" | sed -E 's#.*pixeldrain\\.com/(u|file|api/file)/##; s#[/?].*$##')"
+                URL="https://pixeldrain.com/api/file/${ID}?download"
+              else
+                URL="${ZIP_INPUT}"
+              fi
+            else
+              URL="https://pixeldrain.com/api/file/${ZIP_INPUT}?download"
+            fi
+            echo "Downloading device ZIP from: ${URL}"
+            if echo "${URL}" | grep -Eq 'github\\.com/.*/releases/download/'; then
+              curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/device.zip "${URL}"
+            else
+              curl -L --fail --retry 3 -o /tmp/device.zip "${URL}"
+            fi
           fi
           rm -rf /tmp/dx && mkdir -p /tmp/dx
           unzip -q /tmp/device.zip -d /tmp/dx
@@ -123,29 +139,40 @@ jobs:
           cp -a "$SRC_DIR" "$HOME/los/device/infinix/X6528"
           test -f "$HOME/los/device/infinix/X6528/lineage_X6528.mk"
 
-      - name: Fetch vendor blobs (ZIP URL / PixelDrain)
+      - name: Fetch vendor blobs (GoFile / direct ZIP URL)
         env:
           ZIP_INPUT: ${{ inputs.vendor_zip_url }}
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           mkdir -p "$HOME/los/vendor/infinix"
-          if echo "${ZIP_INPUT}" | grep -Eq '^https?://'; then
-            if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\.com'; then
-              get_pd_id() { echo "$1" | sed -E 's#.*pixeldrain\.com/(u|file|api/file)/##; s#[/?].*$##'; }
-              ID="$(get_pd_id "${ZIP_INPUT}")"
-              URL="https://pixeldrain.com/api/file/${ID}?download"
-            else
-              URL="${ZIP_INPUT}"
+          if echo "${ZIP_INPUT}" | grep -Eq 'gofile\\.io/d/'; then
+            mkdir -p /tmp/gofile-vendor
+            gofile-dl -o /tmp/gofile-vendor "${ZIP_INPUT}"
+            ZIP_FILE="$(find /tmp/gofile-vendor -type f -iname '*.zip' -print -quit)"
+            if [ -z "${ZIP_FILE}" ]; then
+              echo "No ZIP archive was downloaded from GoFile vendor share"
+              find /tmp/gofile-vendor -maxdepth 4 -type f -print
+              exit 1
             fi
+            cp "${ZIP_FILE}" /tmp/vendor.zip
           else
-            URL="https://pixeldrain.com/api/file/${ZIP_INPUT}?download"
-          fi
-          echo "Downloading vendor ZIP from: ${URL}"
-          if echo "${URL}" | grep -Eq 'github\.com/.*/releases/download/'; then
-            curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/vendor.zip "${URL}"
-          else
-            curl -L --fail --retry 3 -o /tmp/vendor.zip "${URL}"
+            if echo "${ZIP_INPUT}" | grep -Eq '^https?://'; then
+              if echo "${ZIP_INPUT}" | grep -Eq 'pixeldrain\\.com'; then
+                ID="$(echo "${ZIP_INPUT}" | sed -E 's#.*pixeldrain\\.com/(u|file|api/file)/##; s#[/?].*$##')"
+                URL="https://pixeldrain.com/api/file/${ID}?download"
+              else
+                URL="${ZIP_INPUT}"
+              fi
+            else
+              URL="https://pixeldrain.com/api/file/${ZIP_INPUT}?download"
+            fi
+            echo "Downloading vendor ZIP from: ${URL}"
+            if echo "${URL}" | grep -Eq 'github\\.com/.*/releases/download/'; then
+              curl -L --fail --retry 3 -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" -o /tmp/vendor.zip "${URL}"
+            else
+              curl -L --fail --retry 3 -o /tmp/vendor.zip "${URL}"
+            fi
           fi
           rm -rf /tmp/vx && mkdir -p /tmp/vx
           unzip -q /tmp/vendor.zip -d /tmp/vx
