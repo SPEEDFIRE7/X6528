@@ -1,0 +1,5 @@
+# System properties for Infinix X6528
+ro.product.board=Infinix-X6528
+ro.board.platform=ums9230
+ro.soc.model=T616
+ro.soc.manufacturer=Spreadtrum

@@ -1,0 +1,18 @@
+# Vendor properties for Infinix X6528
+ro.vendor.build.security_patch=2024-05-05
+ro.product.first_api_level=33
+ro.board.platform=ums9230
+ro.soc.model=T616
+ro.soc.manufacturer=Spreadtrum
+ro.hardware.enhance=unisoc
+ro.hardware.dpu=unisoc
+ro.hardware.gsp=unisoc
+ro.hardware.hwcomposer=unisoc
+ro.hardware.sensors=unisoc
+ro.hardware.audio.primary=whale
+ro.surface_flinger.primary_display_orientation=ORIENTATION_0
+ro.sf.lcd_density=320
+ro.virtual_ab.enabled=true
+ro.virtual_ab.compression.enabled=true
+ro.virtual_ab.userspace.snapshots.enabled=true
+ro.vendor.wcn.hardware.etcpath=/odm/firmware
