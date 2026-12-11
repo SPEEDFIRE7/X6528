@@ -174,14 +174,14 @@ jobs:
         env:
           LUNCH_TARGET: ${{ inputs.lunch_target }}
         run: |
-          set -euo pipefail
+          set -eo pipefail
           cd "$HOME/los"
           export USE_CCACHE=1
           export CCACHE_EXEC=/usr/bin/ccache
           ccache -M 10G || true
           source build/envsetup.sh
           lunch "${LUNCH_TARGET}"
-          mka bacon -j"$(nproc --all)" || m bacon -j"$(nproc --all)"
+          mka bacon -j"$(nproc --all)" || m bacon -j"$(nproc --all)" 
 
       - name: Collect artifacts
         if: always()
