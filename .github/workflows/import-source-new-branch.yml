@@ -32,15 +32,15 @@ jobs:
 
       - name: Download Device source
         env:
-          GOFILE_URL: ${{ inputs.device_url }}
+          DEVICE_URL: ${{ inputs.device_url }}
         run: |
           set -euo pipefail
           mkdir -p /tmp/device-download
-          FILE_ID="$(printf "%s" "$GOFILE_URL" | sed -E "s#^.*/([A-Za-z0-9]+)(\?.*)?$#\1#")"
+          FILE_ID="$(printf "%s" "$DEVICE_URL" | sed -E "s#^.*/([A-Za-z0-9]+)(\?.*)?$#\1#")"
           curl -fL --retry 5 --retry-delay 3 "https://pixeldrain.com/api/file/${FILE_ID}?download" -o /tmp/device-download/device.zip
           DEVICE_ZIP="$(find /tmp/device-download -type f -iname '*.zip' -print -quit)"
           if [ -z "$DEVICE_ZIP" ]; then
-            echo "::error::No ZIP archive found in the Device GoFile share"
+            echo "::error::Downloaded Pixeldrain file is not a ZIP archive"
             find /tmp/device-download -maxdepth 5 -type f -print
             exit 1
           fi
@@ -51,7 +51,7 @@ jobs:
             DEVICE_DIR="$(find /tmp/device-extract -type d -name X6528 -print -quit)"
           fi
           if [ -z "$DEVICE_DIR" ] || [ ! -d "$DEVICE_DIR" ]; then
-            echo "::error::X6528 device tree was not found in the downloaded ZIP"
+            echo "::error::Corrected X6528 device tree was not found in the downloaded ZIP"
             find /tmp/device-extract -maxdepth 5 -type d -print
             exit 1
           fi
