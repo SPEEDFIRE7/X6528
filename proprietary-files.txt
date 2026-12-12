@@ -1117,7 +1117,6 @@ vendor/etc/vintf/manifest/android.hardware.wifi@1.0-service.xml
 vendor/etc/vintf/manifest/bluetooth_audio.xml
 vendor/etc/vintf/manifest/cplog_svc-default.xml
 vendor/etc/vintf/manifest/enhance-default.xml
-vendor/etc/vintf/manifest/face-default.xml
 vendor/etc/vintf/manifest/hdcp-default.xml
 vendor/etc/vintf/manifest/lights.xml
 vendor/etc/vintf/manifest/manifest_android.hardware.drm-service.widevine.xml
