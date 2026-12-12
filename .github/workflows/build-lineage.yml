@@ -1,4 +1,4 @@
-name: Build LineageOS 20.0 (Infinix X6528) - GoFile sources
+name: Build LineageOS 20.0 (Infinix X6528) - GitHub device tree + vendor release
 
 on:
   workflow_dispatch:
