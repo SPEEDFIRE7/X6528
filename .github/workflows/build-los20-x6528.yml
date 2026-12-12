@@ -1,0 +1,277 @@
+name: Build LineageOS 20.0 (Infinix X6528)
+
+on:
+  workflow_dispatch:
+    inputs:
+      device_repo:
+        description: "Device tree git repository"
+        required: true
+        default: "https://github.com/SPEEDFIRE7/X6528"
+        type: string
+      device_branch:
+        description: "Device tree branch"
+        required: true
+        default: "Lineage_20.0"
+        type: string
+      vendor_zip_url:
+        description: "Direct URL of vendor_infinix_X6528.zip (GitHub release asset)"
+        required: true
+        default: "https://github.com/SPEEDFIRE7/X6528/releases/download/X6528-vendor-device/vendor_infinix_X6528.zip"
+        type: string
+      regenerate_vendor_makefiles:
+        description: "Run the device tree's setup-makefiles.sh after fetching the vendor ZIP (overwrites any .mk files inside the ZIP)"
+        required: true
+        default: true
+        type: boolean
+      lunch_target:
+        description: "Lunch target"
+        required: true
+        default: "lineage_X6528-userdebug"
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: namespace-profile-test
+    timeout-minutes: 720
+    steps:
+      - name: Checkout (this repo)
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Free disk space
+        run: |
+          set -euo pipefail
+          echo "Before:"
+          df -h
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/lib/android /opt/hostedtoolcache/CodeQL || true
+          sudo docker image prune -af || true
+          echo "After:"
+          df -h
+
+      - name: Install build dependencies
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y \
+            bc bison build-essential ccache curl flex g++-multilib gcc-multilib git git-lfs gnupg gperf \
+            imagemagick lib32ncurses5-dev lib32readline-dev lib32z1-dev liblz4-tool libncurses5 \
+            libncurses5-dev libsdl1.2-dev libssl-dev libxml2 libxml2-utils lzop pngcrush rsync \
+            schedtool squashfs-tools xsltproc zip zlib1g-dev python3 python-is-python3 unzip openjdk-11-jdk
+          git lfs install
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git config --global color.ui false
+
+      - name: Install repo tool
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/bin"
+          curl -s https://storage.googleapis.com/git-repo-downloads/repo -o "$HOME/bin/repo"
+          chmod a+x "$HOME/bin/repo"
+          echo "$HOME/bin" >> "$GITHUB_PATH"
+
+      - name: Init LineageOS 20.0 manifest
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/los"
+          cd "$HOME/los"
+          repo init -u https://github.com/LineageOS/android.git -b lineage-20.0 --git-lfs --depth=1
+          repo sync -c -j4 --force-sync --no-clone-bundle --no-tags
+
+      - name: Fetch device tree (git)
+        env:
+          DEVICE_REPO: ${{ inputs.device_repo }}
+          DEVICE_BRANCH: ${{ inputs.device_branch }}
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/device-src
+          echo "Cloning ${DEVICE_REPO} (branch ${DEVICE_BRANCH})"
+          git clone --depth 1 --branch "${DEVICE_BRANCH}" "${DEVICE_REPO}" /tmp/device-src
+          git -C /tmp/device-src log -1 --oneline
+
+          # The tree may sit at the repo root or inside a sub-folder:
+          # locate it through lineage_X6528.mk.
+          SRC="$(find /tmp/device-src -maxdepth 3 -type f -name lineage_X6528.mk -not -path '*/.git/*' | head -n 1 || true)"
+          if [ -z "${SRC}" ]; then
+            echo "##[error]lineage_X6528.mk not found in ${DEVICE_REPO}@${DEVICE_BRANCH}"
+            find /tmp/device-src -maxdepth 3 -not -path '*/.git/*' | head -n 60
+            exit 1
+          fi
+          SRC_DIR="$(dirname "${SRC}")"
+          echo "Device tree found in: ${SRC_DIR}"
+
+          DEST="$HOME/los/device/infinix/X6528"
+          mkdir -p "$HOME/los/device/infinix"
+          rm -rf "${DEST}"
+          cp -a "${SRC_DIR}" "${DEST}"
+          rm -rf "${DEST}/.git"
+
+          # Make sure LFS files were really downloaded (an LFS pointer is only ~130 bytes).
+          K="${DEST}/prebuilt/kernel"
+          if [ -f "${K}" ] && [ "$(stat -c%s "${K}")" -lt 1000000 ]; then
+            echo "##[error]prebuilt/kernel is only $(stat -c%s "${K}") bytes: looks like a Git LFS pointer or a truncated file"
+            exit 1
+          fi
+
+          # Defensive: CRLF line endings break bash scripts and .prop files on Linux.
+          find "${DEST}" -maxdepth 1 -type f \( -name '*.sh' -o -name '*.mk' -o -name '*.prop' -o -name 'proprietary-files*.txt' \) \
+            -exec sed -i 's/\r$//' {} +
+          find "${DEST}" -maxdepth 1 -type f -name '*.sh' -exec chmod +x {} +
+          test -f "${DEST}/lineage_X6528.mk"
+
+      - name: Fetch vendor blobs (release ZIP)
+        env:
+          VENDOR_ZIP_URL: ${{ inputs.vendor_zip_url }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/los/vendor/infinix"
+          echo "Downloading vendor ZIP from: ${VENDOR_ZIP_URL}"
+          if ! curl -L --fail --retry 3 -o /tmp/vendor.zip "${VENDOR_ZIP_URL}"; then
+            echo "Anonymous download failed, retrying with the workflow token"
+            curl -L --fail --retry 3 \
+              -H "Authorization: Bearer ${GH_TOKEN}" -H "Accept: application/octet-stream" \
+              -o /tmp/vendor.zip "${VENDOR_ZIP_URL}"
+          fi
+          ls -lh /tmp/vendor.zip
+          unzip -tq /tmp/vendor.zip
+          rm -rf /tmp/vx && mkdir -p /tmp/vx
+          unzip -q /tmp/vendor.zip -d /tmp/vx
+          SRC_DIR="$(find /tmp/vx -maxdepth 4 -type d -path '*/vendor/infinix/X6528' | head -n 1 || true)"
+          if [ -z "${SRC_DIR}" ]; then
+            SRC_DIR="$(find /tmp/vx -maxdepth 4 -type d -name X6528 | head -n 1 || true)"
+          fi
+          if [ -z "${SRC_DIR}" ] || [ ! -d "${SRC_DIR}" ]; then
+            echo "##[error]X6528 vendor blobs not found inside ZIP"
+            find /tmp/vx -maxdepth 4 -type d | head -n 50
+            exit 1
+          fi
+          rm -rf "$HOME/los/vendor/infinix/X6528"
+          cp -a "${SRC_DIR}" "$HOME/los/vendor/infinix/X6528"
+          test -d "$HOME/los/vendor/infinix/X6528/proprietary"
+
+      - name: Generate vendor makefiles
+        if: ${{ inputs.regenerate_vendor_makefiles }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$HOME/artifacts"
+          cd "$HOME/los/device/infinix/X6528"
+          if [ ! -f setup-makefiles.sh ]; then
+            echo "##[warning]No setup-makefiles.sh in the device tree: keeping the makefiles shipped in the vendor ZIP"
+            exit 0
+          fi
+          ./setup-makefiles.sh 2>&1 | tee "$HOME/artifacts/setup-makefiles.txt"
+          ls -la "$HOME/los/vendor/infinix/X6528"
+          test -f "$HOME/los/vendor/infinix/X6528/X6528-vendor.mk"
+
+      - name: Sanity check trees
+        run: |
+          set -eo pipefail
+          mkdir -p "$HOME/artifacts"
+          cd "$HOME/los"
+          {
+            echo "== device tree =="
+            ls -la device/infinix/X6528
+            echo "== vendor tree =="
+            ls -la vendor/infinix/X6528
+            echo "== vendor makefiles =="
+            ls vendor/infinix/X6528/*.mk || echo "NO vendor .mk files found"
+            echo "== required device files =="
+            for f in prebuilt/kernel prebuilt/dtbo.img \
+                     rootdir/etc/fstab.X6528 vintf/manifest.xml \
+                     system.prop vendor.prop product.prop; do
+              if [ -e "device/infinix/X6528/$f" ]; then echo "OK      $f"; else echo "MISSING $f"; fi
+            done
+            echo "== DTB (either prebuilt/dtb/*.dtb with BOARD_PREBUILT_DTBIMAGE_DIR, or legacy prebuilt/dtb.img) =="
+            ls device/infinix/X6528/prebuilt/dtb/*.dtb device/infinix/X6528/prebuilt/dtb.img 2>/dev/null || echo "MISSING DTB"
+            grep -n "BOARD_PREBUILT_DTBIMAGE_DIR" device/infinix/X6528/BoardConfig.mk \
+              || echo "WARNING: BOARD_PREBUILT_DTBIMAGE_DIR not set (target_files will fail on dtb.img)"
+          } 2>&1 | tee "$HOME/artifacts/sanity.txt"
+
+      - name: Diagnose lunch variables
+        env:
+          LUNCH_TARGET: ${{ inputs.lunch_target }}
+        run: |
+          set -eo pipefail
+          mkdir -p "$HOME/artifacts"
+          cd "$HOME/los"
+          export OUT_DIR="$HOME/los-out-diag"
+          source build/envsetup.sh
+          lunch "${LUNCH_TARGET}"
+          {
+            for v in TARGET_DEVICE PRODUCT_DEVICE TARGET_SKIP_OTA_PACKAGE \
+                     INTERNAL_OTA_PACKAGE_TARGET PRODUCT_USE_DYNAMIC_PARTITIONS \
+                     PRODUCT_SOONG_NAMESPACES AB_OTA_UPDATER; do
+              echo "$v = $(get_build_var $v)"
+            done
+            grep -rn "SKIP_OTA\|NO_RECOVERY\|BUILD_OTA" device/infinix/X6528 vendor/infinix/X6528 || true
+          } 2>&1 | tee "$HOME/artifacts/diagnose.txt"
+
+      - name: Build
+        env:
+          LUNCH_TARGET: ${{ inputs.lunch_target }}
+        run: |
+          set -eo pipefail
+          cd "$HOME/los"
+          # IMPORTANT: do NOT use the default out/ directory (it can be stale on cached runners).
+          # Build in a fresh directory outside the source tree.
+          export OUT_DIR="$HOME/los-out"
+          rm -rf "$OUT_DIR" "$HOME/los-out-diag"
+          mkdir -p "$OUT_DIR"
+          export USE_CCACHE=1
+          export CCACHE_EXEC=/usr/bin/ccache
+          ccache -M 10G || true
+          source build/envsetup.sh
+          lunch "${LUNCH_TARGET}"
+          # Fail fast: an empty OTA target means the build graph is empty (nothing will be built).
+          OTA_TARGET="$(get_build_var INTERNAL_OTA_PACKAGE_TARGET)"
+          if [ -z "${OTA_TARGET}" ]; then
+            echo "##[error]INTERNAL_OTA_PACKAGE_TARGET is empty: device config does not define an OTA package. See diagnose.txt"
+            exit 1
+          fi
+          # Don't fall back to a second build command: it hides the real failure.
+          mka bacon -j"$(nproc --all)" 2>&1 | tee "$HOME/build.log"
+
+      - name: Collect artifacts
+        if: always()
+        run: |
+          set -euo pipefail
+          OUT="$HOME/los-out/target/product/X6528"
+          mkdir -p "$HOME/artifacts"
+          if [ -f "$HOME/build.log" ]; then
+            tail -n 400 "$HOME/build.log" > "$HOME/artifacts/build-tail.txt" || true
+            grep -n "FAILED:\|ninja: build stopped\|error:\|Error:" "$HOME/build.log" | tail -n 200 > "$HOME/artifacts/build-errors.txt" || true
+          fi
+          # Soong/ninja logs (small, very useful when the build fails)
+          for f in error.log soong.log verbose.log.gz; do
+            cp -v "$HOME/los-out/$f" "$HOME/artifacts/" 2>/dev/null || true
+          done
+          if [ -d "$OUT" ]; then
+            echo "== OUT dir listing =="
+            ls -lah "$OUT" | tail -n 200 || true
+            echo "== OTA/zip/img candidates =="
+            find "$OUT" -maxdepth 1 -type f \( -name '*.zip' -o -name '*.img' \) -print | sort || true
+            cp -v "$OUT"/*X6528*.zip "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/lineage-*.zip "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/recovery.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/boot.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/vendor_boot.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/dtbo.img "$HOME/artifacts/" 2>/dev/null || true
+            cp -v "$OUT"/super*.img "$HOME/artifacts/" 2>/dev/null || true
+          else
+            echo "OUT dir not found: $OUT"
+          fi
+          echo "== Collected artifacts =="
+          ls -lah "$HOME/artifacts" || true
+
+      - name: Upload artifacts
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: lineage20-X6528-artifacts
+          path: ~/artifacts/*
+          if-no-files-found: warn
