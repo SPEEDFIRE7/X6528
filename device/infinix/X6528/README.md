@@ -40,5 +40,5 @@ mka bacon
 
 - The stock firmware uses a Unisoc/Spreadtrum `ums9230` platform with EROFS system/vendor/product/odm partitions inside a dynamic `super` (VABC).
 - `vendor_boot` is header v4; DTB is extracted from vendor_boot. A prebuilt kernel image is included.
-- `extract-files.py` / `setup-makefiles.py` follow the LineageOS extract-utils (AOSP dtgen style). Run them against a mounted dump to populate `vendor/infinix/X6528/`.
-- This tree was generated on Windows; line endings and executable bits for scripts may need `chmod +x` on Linux.
+- `extract-files.sh` / `setup-makefiles.sh` follow the LineageOS 20 extract-utils. Run `./extract-files.sh <dump path>` against a mounted dump (or just `./setup-makefiles.sh` if `vendor/infinix/X6528/proprietary` is already populated) to generate the vendor makefiles. Entries the build generates itself (SELinux, VINTF, fstab/init copied by device.mk) are commented out in `proprietary-files.txt`; `vendor_dlkm` modules are listed separately in `proprietary-files-vendor_dlkm.txt` and are not wired into the build.
+- Text files use LF line endings; `extract-files.sh` and `setup-makefiles.sh` are executable.
