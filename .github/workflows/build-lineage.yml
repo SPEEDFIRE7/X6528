@@ -245,6 +245,38 @@ jobs:
           fetch_override "${DEVICE_MK_INPUT}" "$DEV/device.mk" "LOCAL_PATH"
           fetch_override "${BOARDCONFIG_MK_INPUT}" "$DEV/BoardConfig.mk" "DEVICE_PATH"
 
+      - name: Patch known Android 13 device-tree issues
+        run: |
+          set -euo pipefail
+          DEV="$HOME/los/device/infinix/X6528"
+          test -f "$DEV/BoardConfig.mk"
+          test -f "$DEV/device.mk"
+
+          # kernel.mk already installs TARGET_PREBUILT_KERNEL. Avoid duplicate
+          # PRODUCT_COPY_FILES rules that can create conflicting Ninja targets.
+          for f in "$DEV/device.mk" "$DEV/BoardConfig.mk"; do
+            perl -0pi -e 's/PRODUCT_COPY_FILES \+= \\\n[ \t]*\$\((LOCAL_PATH|DEVICE_PATH)\)\/prebuilt\/kernel:kernel\n//g; s/PRODUCT_COPY_FILES \+= \\\n[ \t]*\$\(TARGET_PREBUILT_KERNEL\):kernel\n//g' "$f"
+          done
+          if grep -nE ":kernel\\s*$" "$DEV/device.mk" "$DEV/BoardConfig.mk"; then
+            echo "##[error]A duplicate kernel PRODUCT_COPY_FILES entry remains"
+            exit 1
+          fi
+
+          # Android 13 packaging needs a DTB directory when
+          # BOARD_PREBUILT_DTBIMAGE_DIR is used. Preserve the original dtb.img.
+          if grep -q '^BOARD_INCLUDE_DTB_IN_BOOTIMG := true' "$DEV/BoardConfig.mk"; then
+            if [ -s "$DEV/prebuilt/dtb.img" ]; then
+              mkdir -p "$DEV/prebuilt/dtb"
+              cp -f "$DEV/prebuilt/dtb.img" "$DEV/prebuilt/dtb/X6528.dtb"
+              if ! grep -q '^BOARD_PREBUILT_DTBIMAGE_DIR *:=' "$DEV/BoardConfig.mk"; then
+                sed -i '/^BOARD_INCLUDE_DTB_IN_BOOTIMG := true/a BOARD_PREBUILT_DTBIMAGE_DIR := $(DEVICE_PATH)/prebuilt/dtb' "$DEV/BoardConfig.mk"
+              fi
+              grep -q '^BOARD_PREBUILT_DTBIMAGE_DIR *:=' "$DEV/BoardConfig.mk"
+            else
+              echo "##[warning]BOARD_INCLUDE_DTB_IN_BOOTIMG is true but prebuilt/dtb.img is missing"
+            fi
+          fi
+
       - name: Sanity check trees
         run: |
           set -eo pipefail
