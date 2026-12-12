@@ -1,0 +1,125 @@
+name: Generate X6528 Vendor Makefiles and Update Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      device_repo:
+        description: "Device tree repository"
+        required: true
+        default: "https://github.com/SPEEDFIRE7/X6528"
+        type: string
+      device_branch:
+        description: "Device tree branch"
+        required: true
+        default: "Lineage_20.0"
+        type: string
+      vendor_zip_url:
+        description: "Current vendor ZIP direct download URL"
+        required: true
+        default: "https://github.com/SPEEDFIRE7/X6528/releases/download/X6528-vendor-device/vendor_infinix_X6528.zip"
+        type: string
+      release_tag:
+        description: "Existing GitHub Release tag to update"
+        required: true
+        default: "X6528-vendor-device"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  generate-and-upload:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - name: Install tools
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install -y git zip unzip curl
+
+      - name: Download current vendor package
+        env:
+          VENDOR_ZIP_URL: ${{ inputs.vendor_zip_url }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/vendor-work"
+          if [[ "$VENDOR_ZIP_URL" == *github.com/*/releases/download/* ]]; then
+            curl -fL --retry 3 \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Accept: application/octet-stream" \
+              "$VENDOR_ZIP_URL" -o "$RUNNER_TEMP/vendor-source.zip"
+          else
+            curl -fL --retry 3 "$VENDOR_ZIP_URL" -o "$RUNNER_TEMP/vendor-source.zip"
+          fi
+          unzip -tq "$RUNNER_TEMP/vendor-source.zip"
+          mkdir -p "$RUNNER_TEMP/vendor-extract"
+          unzip -q "$RUNNER_TEMP/vendor-source.zip" -d "$RUNNER_TEMP/vendor-extract"
+          SRC="$(find "$RUNNER_TEMP/vendor-extract" -type d -path '*/vendor/infinix/X6528' -print -quit)"
+          if [[ -z "$SRC" ]]; then
+            SRC="$(find "$RUNNER_TEMP/vendor-extract" -type d -name X6528 -print -quit)"
+          fi
+          if [[ -z "$SRC" || ! -d "$SRC/proprietary" ]]; then
+            echo "::error::The archive does not contain vendor/infinix/X6528/proprietary"
+            find "$RUNNER_TEMP/vendor-extract" -maxdepth 6 -type d
+            exit 1
+          fi
+          mkdir -p "$RUNNER_TEMP/android/vendor/infinix"
+          cp -a "$SRC" "$RUNNER_TEMP/android/vendor/infinix/X6528"
+          test -d "$RUNNER_TEMP/android/vendor/infinix/X6528/proprietary"
+
+      - name: Fetch X6528 device tree
+        env:
+          DEVICE_REPO: ${{ inputs.device_repo }}
+          DEVICE_BRANCH: ${{ inputs.device_branch }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/android/device/infinix"
+          git clone --depth=1 --branch "$DEVICE_BRANCH" "$DEVICE_REPO" \
+            "$RUNNER_TEMP/android/device/infinix/X6528"
+          test -s "$RUNNER_TEMP/android/device/infinix/X6528/setup-makefiles.sh"
+          test -s "$RUNNER_TEMP/android/device/infinix/X6528/proprietary-files.txt"
+
+      - name: Fetch LineageOS extract-utils
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/android/tools"
+          git clone --depth=1 --branch lineage-20.0 \
+            https://github.com/LineageOS/android_tools_extract-utils.git \
+            "$RUNNER_TEMP/android/tools/extract-utils"
+          test -s "$RUNNER_TEMP/android/tools/extract-utils/extract_utils.sh"
+
+      - name: Generate vendor makefiles
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/android/device/infinix/X6528"
+          bash ./setup-makefiles.sh
+          VENDOR="$RUNNER_TEMP/android/vendor/infinix/X6528"
+          test -s "$VENDOR/X6528-vendor.mk"
+          echo "Generated vendor makefiles:"
+          find "$VENDOR" -maxdepth 1 -type f -name '*.mk' -printf '%f (%s bytes)\n'
+          grep -q 'X6528' "$VENDOR/X6528-vendor.mk"
+
+      - name: Package updated vendor tree
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/android"
+          zip -qr "$RUNNER_TEMP/vendor_infinix_X6528.zip" vendor/infinix/X6528
+          unzip -l "$RUNNER_TEMP/vendor_infinix_X6528.zip" | grep -F 'vendor/infinix/X6528/X6528-vendor.mk'
+          unzip -tq "$RUNNER_TEMP/vendor_infinix_X6528.zip"
+
+      - name: Replace vendor ZIP in existing GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY"
+          gh release upload "$RELEASE_TAG" \
+            "$RUNNER_TEMP/vendor_infinix_X6528.zip#vendor_infinix_X6528.zip" \
+            --clobber --repo "$GITHUB_REPOSITORY"
+          echo "Updated release asset:"
+          gh release view "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" \
+            --json assets --jq '.assets[] | select(.name == "vendor_infinix_X6528.zip") | {name,size,url}'
+
