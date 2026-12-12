@@ -1,0 +1,133 @@
+name: Import X6528 Device + Vendor Source to New Branch
+
+on:
+  workflow_dispatch:
+    inputs:
+      branch_name:
+        description: "Name of the new branch to create"
+        required: true
+        default: "source-import"
+        type: string
+      device_url:
+        description: "GoFile Device ZIP share"
+        required: true
+        default: "https://gofile.io/d/daxou4vK"
+        type: string
+      vendor_url:
+        description: "GoFile Vendor ZIP share"
+        required: true
+        default: "https://gofile.io/d/9g6EOKxV"
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  import-source:
+    runs-on: namespace-profile-test
+    timeout-minutes: 360
+    steps:
+      - name: Checkout base branch
+        uses: actions/checkout@v4
+        with:
+          ref: device/X6528
+          fetch-depth: 0
+          lfs: true
+          token: ${{ github.token }}
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Install GoFile downloader
+        run: npm install -g gofile-dl
+
+      - name: Download Device source
+        env:
+          GOFILE_URL: ${{ inputs.device_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/device-download
+          gofile-dl -o /tmp/device-download "$GOFILE_URL"
+          DEVICE_ZIP="$(find /tmp/device-download -type f -iname '*.zip' -print -quit)"
+          if [ -z "$DEVICE_ZIP" ]; then
+            echo "::error::No ZIP archive found in the Device GoFile share"
+            find /tmp/device-download -maxdepth 5 -type f -print
+            exit 1
+          fi
+          mkdir -p /tmp/device-extract
+          unzip -q "$DEVICE_ZIP" -d /tmp/device-extract
+          DEVICE_DIR="$(find /tmp/device-extract -type f -name lineage_X6528.mk -printf '%h\n' | head -n 1)"
+          if [ -z "$DEVICE_DIR" ]; then
+            DEVICE_DIR="$(find /tmp/device-extract -type d -name X6528 -print -quit)"
+          fi
+          if [ -z "$DEVICE_DIR" ] || [ ! -d "$DEVICE_DIR" ]; then
+            echo "::error::X6528 device tree was not found in the downloaded ZIP"
+            find /tmp/device-extract -maxdepth 5 -type d -print
+            exit 1
+          fi
+          mkdir -p device/infinix
+          rm -rf device/infinix/X6528
+          cp -a "$DEVICE_DIR" device/infinix/X6528
+          test -f device/infinix/X6528/lineage_X6528.mk
+
+      - name: Download Vendor source
+        env:
+          GOFILE_URL: ${{ inputs.vendor_url }}
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/vendor-download
+          gofile-dl -o /tmp/vendor-download "$GOFILE_URL"
+          VENDOR_ZIP="$(find /tmp/vendor-download -type f -iname '*.zip' -print -quit)"
+          if [ -z "$VENDOR_ZIP" ]; then
+            echo "::error::No ZIP archive found in the Vendor GoFile share"
+            find /tmp/vendor-download -maxdepth 5 -type f -print
+            exit 1
+          fi
+          mkdir -p /tmp/vendor-extract
+          unzip -q "$VENDOR_ZIP" -d /tmp/vendor-extract
+          VENDOR_DIR="$(find /tmp/vendor-extract -type d -path '*/vendor/infinix/X6528' -print -quit)"
+          if [ -z "$VENDOR_DIR" ]; then
+            VENDOR_DIR="$(find /tmp/vendor-extract -type d -name X6528 -print -quit)"
+          fi
+          if [ -z "$VENDOR_DIR" ] || [ ! -d "$VENDOR_DIR" ]; then
+            echo "::error::X6528 vendor tree was not found in the downloaded ZIP"
+            find /tmp/vendor-extract -maxdepth 6 -type d -print
+            exit 1
+          fi
+          mkdir -p vendor/infinix
+          rm -rf vendor/infinix/X6528
+          cp -a "$VENDOR_DIR" vendor/infinix/X6528
+          test -d vendor/infinix/X6528/proprietary
+
+      - name: Create new branch and push imported source
+        env:
+          BRANCH_NAME: ${{ inputs.branch_name }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$BRANCH_NAME" =~ ^[A-Za-z0-9._/-]+$ ]] || [[ "$BRANCH_NAME" == *..* ]]; then
+            echo "::error::Invalid branch name"
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git lfs install
+          # Keep individual files above GitHub's 100 MB Git limit in LFS.
+          while IFS= read -r -d '' file; do
+            git lfs track "$file"
+          done < <(find device/infinix/X6528 vendor/infinix/X6528 -type f -size +90M -print0)
+          git switch -c "$BRANCH_NAME"
+          git add .gitattributes device/infinix/X6528 vendor/infinix/X6528
+          if git diff --cached --quiet; then
+            echo "::error::No source changes were found to commit"
+            exit 1
+          fi
+          git commit -m "Import X6528 device and vendor source"
+          git push origin "HEAD:refs/heads/$BRANCH_NAME"
+          echo "## Source uploaded" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Branch: `$BRANCH_NAME`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Device: `device/infinix/X6528`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Vendor: `vendor/infinix/X6528`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Commit: `$(git rev-parse HEAD)`" >> "$GITHUB_STEP_SUMMARY"
