@@ -221,6 +221,21 @@ jobs:
             fi
           fi
 
+      - name: Generate X6528 vendor makefiles
+        run: |
+          set -euo pipefail
+          cd "$HOME/los"
+          DEV="$HOME/los/device/infinix/X6528"
+          VENDOR="$HOME/los/vendor/infinix/X6528"
+          test -s "$DEV/setup-makefiles.sh"
+          test -d "$VENDOR/proprietary"
+          # The release contains proprietary blobs, but not the generated
+          # X6528-vendor.mk. Generate it from proprietary-files.txt now.
+          bash "$DEV/setup-makefiles.sh"
+          test -s "$VENDOR/X6528-vendor.mk"
+          echo "Generated vendor makefiles:"
+          ls -lh "$VENDOR"/*.mk
+
       - name: Sanity check trees
         run: |
           set -eo pipefail
