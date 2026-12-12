@@ -50,7 +50,10 @@ PRODUCT_SOONG_NAMESPACES += \
     $(LOCAL_PATH)
 
 # Rootdir (fstabs are copied directly; no prebuilt modules defined)
-PRODUCT_COPY_FILES += \
+PRODUCT_COPY_FILES +=
+ODM_MANIFEST_FILES += \
+    vendor/infinix/X6528/proprietary/odm/etc/vintf/manifest.xml
+# \
     $(LOCAL_PATH)/rootdir/etc/fstab.X6528:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/first_stage_ramdisk/fstab.X6528 \
     $(LOCAL_PATH)/rootdir/etc/fstab.X6528:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.X6528 \
     $(LOCAL_PATH)/rootdir/etc/fstab.enableswap:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.enableswap \
