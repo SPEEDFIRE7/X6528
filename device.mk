@@ -50,10 +50,7 @@ PRODUCT_SOONG_NAMESPACES += \
     $(LOCAL_PATH)
 
 # Rootdir (fstabs are copied directly; no prebuilt modules defined)
-PRODUCT_COPY_FILES +=
-ODM_MANIFEST_FILES += \
-    vendor/infinix/X6528/proprietary/odm/etc/vintf/manifest.xml
-# \
+PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/rootdir/etc/fstab.X6528:$(TARGET_COPY_OUT_VENDOR_RAMDISK)/first_stage_ramdisk/fstab.X6528 \
     $(LOCAL_PATH)/rootdir/etc/fstab.X6528:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.X6528 \
     $(LOCAL_PATH)/rootdir/etc/fstab.enableswap:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.enableswap \
@@ -62,6 +59,10 @@ ODM_MANIFEST_FILES += \
     $(LOCAL_PATH)/rootdir/etc/init.storage.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.storage.rc \
     $(LOCAL_PATH)/rootdir/etc/init.cali.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.cali.rc \
     $(LOCAL_PATH)/rootdir/etc/ueventd.X6528.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc
+
+# ODM VINTF manifest (must not be installed via PRODUCT_COPY_FILES)
+ODM_MANIFEST_FILES += \
+    vendor/infinix/X6528/proprietary/odm/etc/vintf/manifest.xml
 
 # Recovery
 PRODUCT_COPY_FILES += \
