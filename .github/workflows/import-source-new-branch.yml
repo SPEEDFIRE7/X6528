@@ -80,7 +80,10 @@ jobs:
             git lfs track "$file"
           done < <(find device/infinix/X6528 -type f -size +90M -print0)
           git switch -c "$BRANCH_NAME"
-          git add .gitattributes device/infinix/X6528
+          git add device/infinix/X6528
+          if [ -f .gitattributes ]; then
+            git add .gitattributes
+          fi
           if git diff --cached --quiet; then
             echo "::error::No source changes were found to commit"
             exit 1
