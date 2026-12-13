@@ -36,7 +36,7 @@ jobs:
   build:
     # Full Android 13 builds need a big disk. On the free 14 GB runner this
     # barely fits; prefer a larger runner if you have one.
-    runs-on: namespace-profile-test
+    runs-on: namespace-profile-speed
     timeout-minutes: 360
 
     steps:
@@ -124,6 +124,89 @@ jobs:
           test -f "vendor/infinix/$DEVICE/Android.bp"
           test -f "vendor/infinix/$DEVICE/$DEVICE-vendor.mk"
           du -sh "vendor/infinix/$DEVICE"
+
+      # The stock vendor tree installs VINTF metadata through PRODUCT_COPY_FILES
+      # (build/make/core/Makefile rejects that: "VINTF metadata found in
+      # PRODUCT_COPY_FILES ... use ODM_MANIFEST_FILES / vintf_fragments"), and
+      # ships prebuilt_etc_xml manifest modules that collide with source-built
+      # HALs ("overriding commands for target .../manifest.xml").
+      # Patch both here so the original pixeldrain zip can be reused as-is.
+      - name: Patch vendor tree (VINTF copies + manifest conflicts)
+        working-directory: ${{ github.workspace }}
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          vroot = pathlib.Path("vendor/infinix/X6528")
+          conflict = {
+              "android.hardware.biometrics.fingerprint@2.1-service",
+              "android.hardware.cas@1.2-service",
+              "android.hardware.gatekeeper@1.0-service.trusty",
+              "android.hardware.security.keymint@2.0-unisoc.service.trusty",
+              "android.hardware.sensors-multihal",
+              "android.hardware.thermal@2.0-service",
+              "android.hardware.usb-service.example",
+              "android.hardware.wifi@1.0-service",
+          }
+
+          # 1) Android.bp: drop prebuilt_etc_xml blocks for conflicting modules.
+          bp = vroot / "Android.bp"
+          if bp.exists():
+              text = bp.read_text()
+              out = []
+              for chunk in re.split(r"(?m)^(?=prebuilt_etc_xml\s*\{)", text):
+                  if chunk.lstrip().startswith("prebuilt_etc_xml"):
+                      m = re.search(r'name:\s*"([^"]+)"', chunk)
+                      if m and m.group(1) in conflict:
+                          print("Android.bp: dropped", m.group(1))
+                          continue
+                  out.append(chunk)
+              bp.write_text("".join(out))
+
+          # 2) vendor mk: drop VINTF copies (-> ODM_MANIFEST_FILES in device.mk)
+          #    and PRODUCT_PACKAGES entries of the dropped modules.
+          mk = vroot / "X6528-vendor.mk"
+          kept = []
+          for line in mk.read_text().splitlines(True):
+              s = line.strip()
+              if not s.startswith("#") and "etc/vintf/" in s and ":" in s:
+                  print("mk: dropped VINTF copy:", s)
+                  continue
+              if s.rstrip("\\").strip() in conflict:
+                  print("mk: dropped package:", s)
+                  continue
+              kept.append(line)
+          mk.write_text("".join(kept))
+
+          # 3) Make sure the ODM manifest is still installed the right way.
+          dev = pathlib.Path("device/infinix/X6528/device.mk")
+          odm = vroot / "proprietary/odm/etc/vintf/manifest.xml"
+          if dev.exists() and not odm.is_file():
+              sys.exit("ODM manifest missing from vendor tree")
+          if dev.exists() and "ODM_MANIFEST_FILES" not in dev.read_text():
+              with dev.open("a") as f:
+                  f.write("\nODM_MANIFEST_FILES += "
+                          "vendor/infinix/X6528/proprietary/odm/etc/vintf/manifest.xml\n")
+              print("device.mk: added ODM_MANIFEST_FILES")
+
+          # 4) Sanity check: no VINTF metadata left in PRODUCT_COPY_FILES.
+          bad = []
+          for f in list(vroot.glob("*.mk")) + [dev]:
+              if not f.is_file():
+                  continue
+              for i, line in enumerate(f.read_text().splitlines(), 1):
+                  s = line.strip()
+                  if s.startswith("#") or "etc/vintf/" not in s or ":" not in s:
+                      continue
+                  if "PRODUCT_COPY_FILES" in s:
+                      continue
+                  bad.append(f"{f}:{i}: {s}")
+          if bad:
+              sys.exit("VINTF still copied via PRODUCT_COPY_FILES:\n" + "\n".join(bad))
+          print("vendor tree patched")
+          PY
+          echo "--- remaining vintf references in vendor mk ---"
+          grep -n "etc/vintf" "vendor/infinix/$DEVICE/X6528-vendor.mk" || true
 
       - name: Build
         working-directory: ${{ github.workspace }}
